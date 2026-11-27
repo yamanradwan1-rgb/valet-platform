@@ -7,6 +7,7 @@ import type { acquireIssue463BrowserTarget } from "./issue463-browser-target";
 type Target = Awaited<ReturnType<typeof acquireIssue463BrowserTarget>>;
 
 interface ScreenshotLocator {
+  scrollIntoViewIfNeeded(): Promise<void>;
   screenshot(options: { path: string; animations: "disabled" }): Promise<Buffer>;
   boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null>;
 }
@@ -62,6 +63,7 @@ export async function createIssue463BrowserEvidence(target: Target) {
         throw new Error("Issue463 duplicate/invalid capture identity.");
       }
       const filename = name + ".png";
+      if (region) await region.scrollIntoViewIfNeeded();
       const context = await settledCaptureContext(page);
       const bounds = region ? await region.boundingBox() : null;
       if (region && !bounds) throw Error("Issue463 capture region not visible.");

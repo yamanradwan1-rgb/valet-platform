@@ -57,4 +57,30 @@ export async function verifyIssue463RatingReads(
   expect(await forbidden.json()).toMatchObject({ code: "AUTHORIZATION_DENIED" });
   const anonymous = await read(path(fixture.locationId) + "&includeComments=true");
   expect(anonymous.status).toBe(401);
+  const valid31 = await read(apiOrigin +
+    "/v1/staff/dashboard/locations/" + fixture.locationId +
+    "/analytics/ratings?from=2026-01-01&to=2026-01-31&includeComments=true", authorization);
+  expect(valid31.status).toBe(200);
+  expect(valid31.headers.get("cache-control")).toContain("no-store");
+  const empty = customerFeedbackAnalyticsWithCommentsResponseSchema.parse(await valid31.json());
+  expect(empty).toMatchObject({eligibleCompletedVisits:0,ratedVisits:0,recentRatings:[]});
+  for (const query of [
+    "from=2026-01-01&to=2026-02-01&includeComments=true",
+    "from=2026-02-30&to=2026-03-01&includeComments=true",
+    period.toString()+"&includeComments=false",
+    period.toString()+"&includeComments=TRUE",
+    period.toString()+"&includeComments=true&includeComments=true",
+    period.toString()+"&includeComments=true&admin=true",
+  ]) {
+    const bad=await read(apiOrigin+"/v1/staff/dashboard/locations/"+fixture.locationId+"/analytics/ratings?"+query,authorization);
+    expect(bad.status).toBe(400);
+    expect(bad.headers.get("cache-control")).toContain("no-store");
+    expect(await bad.json()).toMatchObject({code:"REQUEST_INVALID"});
+  }
+  const unauthorizedCompany = await read(apiOrigin+
+    "/v1/staff/management/organizations/"+fixture.organizationId+
+    "/analytics/ratings?"+period.toString()+"&includeComments=true",authorization);
+  expect(unauthorizedCompany.status).toBe(404);
+  expect(unauthorizedCompany.headers.get("cache-control")).toContain("no-store");
+  expect(await unauthorizedCompany.json()).toMatchObject({code:"AUTHORIZATION_DENIED"});
 }
