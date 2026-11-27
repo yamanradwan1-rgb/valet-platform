@@ -72,8 +72,8 @@ export function createIsolatedHistoricalErasureReplay(
           id.rows[0].role!==roleM ||
           committed.executedAt>id.rows[0].now.toISOString())
         return "UNKNOWN";
-      await migration.query("BEGIN ISOLATION LEVEL READ COMMITTED");
       inTransaction = true;
+      await migration.query("BEGIN ISOLATION LEVEL READ COMMITTED");
       await migration.query("SET LOCAL lock_timeout='1500ms'");
       await migration.query("SET LOCAL statement_timeout='5000ms'");
       const args=[committed.approvalId,committed.organizationId,
@@ -153,8 +153,6 @@ export function createIsolatedHistoricalErasureReplay(
       await assertQuarantined();
       return "APPLIED";
     } catch {
-      return "UNKNOWN";
-    } finally {
       if(inTransaction) {
         try { await migration.query("ROLLBACK"); }
         catch {
@@ -164,6 +162,7 @@ export function createIsolatedHistoricalErasureReplay(
           throw Error("Issue463 historical replay rollback was not verified.");
         }
       }
+      return "UNKNOWN";
     }
   };
 }
