@@ -127,9 +127,10 @@ try {
     (organization_id,location_id,valet_session_id,comment_text,state,
      retention_expires_at,notice_version)
     SELECT $1,loc,id,
-      substring(encode(gen_random_bytes(750),'base64') from 1 for 1000),
+      substring((SELECT string_agg(md5(s.id::text||n.i::text),'')
+        FROM generate_series(1,32) AS n(i)) from 1 for 1000),
       'PRESENT',clock_timestamp()+interval '30 days',1
-    FROM ma11_seed WHERE ordinal % 5<>0 AND ordinal % 4=0`,[fixture.ids.org]);
+    FROM ma11_seed AS s WHERE ordinal % 5<>0 AND ordinal % 4=0`,[fixture.ids.org]);
   // Four latest rows have the contract's maximal 1000-scalar / 4000-UTF8 text.
   await migration.query(`CREATE TEMP TABLE ma11_latest AS
     SELECT gen_random_uuid() AS id, ordinal
