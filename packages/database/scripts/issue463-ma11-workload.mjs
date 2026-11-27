@@ -167,8 +167,9 @@ try {
   const measurements = {};
   for (const [name, args, scope] of [
     ["CA",ca,null],["LM",lm,fixture.ids.active]]) {
+    const legacyArgs=[fixture.ids.org,scope,from,to];
     const expanded = (await runtime.query(newSql,args)).rows[0].value;
-    const numeric = (await runtime.query(oldSql,[fixture.ids.org,scope,from,to])).rows[0].value;
+    const numeric = (await runtime.query(oldSql,legacyArgs)).rows[0].value;
     const stripped = {
       ...expanded,recentRatings:expanded.recentRatings.map(({comment,...row})=>row),
     };
@@ -178,25 +179,37 @@ try {
       typeof row.comment === "string" || row.comment === null));
     assert.ok(expanded.recentRatings.every(row =>
       !row.comment || Buffer.byteLength(row.comment,"utf8")<=4000));
-    // Warm-up excluded. 36 individual real P5 SQL calls per authorization scope.
-    for(let i=0;i<3;i++) await runtime.query(newSql,args);
-    const latencies = [];
+    // Warm-up excluded. Interleave/alternate ordering for 36 paired reads.
+    for(let i=0;i<3;i++){
+      await runtime.query(newSql,args);
+      await runtime.query(oldSql,legacyArgs);
+    }
+    const latencies = [],oldLatencies=[];
     const payloads = [];
     for(let i=0;i<36;i++){
-      const started = performance.now();
-      const value = (await runtime.query(newSql,args)).rows[0].value;
-      latencies.push(performance.now()-started);
-      payloads.push(bytes(value));
+      for(const kind of i%2===0?["new","old"]:["old","new"]){
+        const started=performance.now();
+        const value=(await runtime.query(
+          kind==="new"?newSql:oldSql,
+          kind==="new"?args:legacyArgs)).rows[0].value;
+        const elapsed=performance.now()-started;
+        if(kind==="new"){latencies.push(elapsed);payloads.push(bytes(value));}
+        else oldLatencies.push(elapsed);
+      }
     }
     const functionPlan = await plan(runtime,newSql,args);
-    const legacyPlan = await plan(runtime,oldSql,
-      [fixture.ids.org,scope,from,to]);
+    const legacyPlan = await plan(runtime,oldSql,legacyArgs);
     const boundedInnerPlan=await innerExplain(scope,fixture.ids.org,from,to);
     measurements[name] = {
       calls: latencies.length, p50Ms: percentile(latencies,.5),
       p95Ms: percentile(latencies,.95), maxMs: round(Math.max(...latencies)),
       firstWarmMs: round(latencies[0]), projectionBytes: bytes(expanded),
       legacyBytes: bytes(numeric), maxMeasuredBytes: Math.max(...payloads),
+      legacyCalls:oldLatencies.length,
+      legacyP50Ms:percentile(oldLatencies,.5),
+      legacyP95Ms:percentile(oldLatencies,.95),
+      legacyMaxMs:round(Math.max(...oldLatencies)),
+      p95DeltaMs:round(percentile(latencies,.95)-percentile(oldLatencies,.95)),
       eligibleCompletedVisits: expanded.eligibleCompletedVisits,
       ratedVisits: expanded.ratedVisits, parity: true,
       functionPlan,legacyPlan,boundedInnerPlan,
