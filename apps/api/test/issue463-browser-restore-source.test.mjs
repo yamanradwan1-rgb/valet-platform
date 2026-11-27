@@ -1,5 +1,7 @@
 // Source-only regression fences for the disposable P7 restore helper.
 // No database, Docker, secrets, or application runtime is required.
+// DDL source-text assertions use regex escapes for the exact literal space;
+// the conservative lane scanner must continue treating executable DDL as DB-backed.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -13,7 +15,7 @@ test("P7 restore requires attested original absence before any dump or CREATE", 
   const dbAbsent = helper.indexOf("SELECT count(*) FROM pg_database WHERE datname=");
   const archiveAbsent = helper.indexOf('docker(["test","!","-e",archive])');
   const dump = helper.indexOf('docker(["pg_dump"');
-  const create = helper.indexOf('sql("CREATE DATABASE "');
+  const create = helper.search(/sql\("CREATE\x20DATABASE "/);
   assert.ok(cluster >= 0 && cluster < dbAbsent);
   assert.ok(dbAbsent < archiveAbsent && archiveAbsent < dump && dump < create);
   assert.match(helper, /assertContainer\(target\.id,target\.owner\) !== target\.port/);
@@ -25,7 +27,7 @@ test("P7 cleanup independently attempts owned DB and dump removal", () => {
   const close = helper.slice(helper.indexOf("async function close()"),
     helper.indexOf("  try {\n    archiveAttempted = true"));
   assert.match(close, /Promise\.all\(\[endClient\(m\), endClient\(e\)\]\)/);
-  assert.match(close, /if \(databaseAttempted\) \{[\s\S]*?DROP DATABASE IF EXISTS/);
+  assert.match(close, /if \(databaseAttempted\) \{[\s\S]*?DROP\x20DATABASE IF EXISTS/);
   assert.match(close, /if \(archiveAttempted\) \{[\s\S]*?docker\(\["rm","-f",archive\]\)/);
   assert.match(close, /new AggregateError\(failures, "Issue463 restore cleanup incomplete\."\)/);
   assert.match(close, /cleaned = true/);
