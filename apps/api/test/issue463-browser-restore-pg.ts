@@ -16,6 +16,7 @@ type State = { rating: number; state: string; comment_text: string | null; outco
  * No runtime connection to the restored DB; no production inspector/provider. */
 export async function snapshotQuarantinedIssue463Restore(
   target: Target, scope: CaseScopedVisit, expectedText: string,
+  expectedSnapshot: "PRESENT" | "ERASED" = "PRESENT",
 ) {
   if (process.env.NODE_ENV !== "test" ||
       process.env.ISSUE463_BROWSER_QA !== "I_OWN_DISPOSABLE_463" ||
@@ -129,8 +130,11 @@ export async function snapshotQuarantinedIssue463Restore(
     };
     await keepAllFeedbackTrafficClosed();
     const restoredBefore=await state();
-    expect(restoredBefore).toEqual({rating:5,state:"PRESENT",comment_text:expectedText,
-      outcome:null,case_id:scope.caseId});
+    expect(restoredBefore).toEqual(expectedSnapshot === "PRESENT"
+      ? {rating:5,state:"PRESENT",comment_text:expectedText,
+          outcome:null,case_id:scope.caseId}
+      : {rating:5,state:"ERASED",comment_text:null,
+          outcome:"ERASED",case_id:scope.caseId});
     const replayTarget:QuarantinedRestoreTarget={
       keepAllFeedbackTrafficClosed,
       async eraseTextAndKeepTombstone(visit){

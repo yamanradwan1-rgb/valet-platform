@@ -1,5 +1,9 @@
 import { loadVerifiedLedger } from "./rating-disposition-ledger-protocol";
 import {
+  deriveCommittedHistoricalErasure,
+  type HistoricalCommittedErasure,
+} from "./rating-disposition-ledger-restore-history";
+import {
   DispositionLedgerBlocked,
   type DispositionLedgerStore,
   type LedgerCheckpointAuthenticator,
@@ -28,6 +32,8 @@ export interface RestoreReplayPlan {
   /** Checkpoint is informational. The replay function never accepts a caller plan. */
   readonly checkpoint: SignedLedgerCheckpoint;
   readonly terminalErases: readonly CaseScopedVisit[];
+  /** Signed COMMITTED ERASE evidence in the same index order as terminalErases. */
+  readonly historicalErases: readonly (HistoricalCommittedErasure | null)[];
   readonly activeHolds: readonly CaseScopedVisit[];
   readonly pendingHeldErases: readonly PendingHeldErase[];
   readonly releasedCases: readonly CaseScopedVisit[];
@@ -43,7 +49,9 @@ export interface RestoreReplayPlan {
  */
 export interface QuarantinedRestoreTarget {
   keepAllFeedbackTrafficClosed(): Promise<void>;
-  eraseTextAndKeepTombstone(visit: CaseScopedVisit):
+  eraseTextAndKeepTombstone(
+    visit: CaseScopedVisit, committed?: HistoricalCommittedErasure | null,
+  ):
     Promise<"APPLIED" | "ALREADY" | "UNKNOWN">;
   /** Exact SQL row proof: child state ERASED, comment NULL, tombstone and case receipt. */
   verifyTerminalErased(visit: CaseScopedVisit): Promise<boolean>;
@@ -69,6 +77,7 @@ export interface QuarantinedRestoreTarget {
 interface VisitHistory {
   readonly scope: RestrictedVisit;
   erased: CaseScopedVisit | null;
+  eraseReceipt: HistoricalCommittedErasure | null;
   hold: CaseScopedVisit | null;
   pendingErase: PendingHeldErase | null;
   release: CaseScopedVisit | null;
@@ -121,7 +130,7 @@ export async function prepareQuarantinedRestore(
     const visitKey = key(event);
     const current = visits.get(visitKey) ?? {
       scope: scoped(event), erased: null, hold: null, pendingErase: null,
-      release: null, noRecordClosed: null,
+      release: null, noRecordClosed: null, eraseReceipt: null,
     };
     const scope = scoped(event);
     if (current.erased || current.noRecordClosed) invalid();
@@ -144,7 +153,14 @@ export async function prepareQuarantinedRestore(
       case "ERASED":
         if (event.action === "RELEASE") {
           if (!current.hold || current.hold.caseId !== event.caseId) invalid();
-        } else if (current.hold) invalid();
+          // RELEASE->ERASED remains on the old case-scoped reconciliation
+          // path. Never present it as an ERASE authorization to the new
+          // isolated historical-erasure executor.
+          current.eraseReceipt = null;
+        } else {
+          if (current.hold) invalid();
+          current.eraseReceipt = deriveCommittedHistoricalErasure(intent, event);
+        }
         current.erased = scope;
         current.hold = null;
         current.pendingErase = null;
@@ -162,6 +178,8 @@ export async function prepareQuarantinedRestore(
   return {
     checkpoint: history.checkpoint,
     terminalErases: [...visits.values()].flatMap((v) => v.erased ? [v.erased] : []),
+    historicalErases: [...visits.values()].flatMap((v) =>
+      v.erased ? [v.eraseReceipt] : []),
     activeHolds: [...visits.values()].flatMap((v) => v.hold ? [v.hold] : []),
     pendingHeldErases: [...visits.values()].flatMap((v) =>
       v.pendingErase ? [v.pendingErase] : []),
@@ -192,8 +210,15 @@ export async function replayInQuarantine(
       if (await target.verifyFencedNoOpClosure(closure) !== "VERIFIED")
         throw new DispositionLedgerBlocked("UNRESOLVED_INTENT");
     }
-    for (const visit of plan.terminalErases) {
-      const result = await target.eraseTextAndKeepTombstone(visit);
+    for (const [index, visit] of plan.terminalErases.entries()) {
+      const committed = plan.historicalErases[index];
+      if (committed && (committed.approvalId !== visit.approvalId ||
+          committed.caseId !== visit.caseId ||
+          committed.visitId !== visit.visitId ||
+          committed.organizationId !== visit.organizationId ||
+          committed.locationId !== visit.locationId))
+        throw new DispositionLedgerBlocked("UNVERIFIED_SQL_RECEIPT");
+      const result = await target.eraseTextAndKeepTombstone(visit, committed ?? null);
       if (result === "UNKNOWN" || !await target.verifyTerminalErased(visit) ||
           !await target.verifyNoVisibleText(visit))
         throw new DispositionLedgerBlocked("UNRESOLVED_INTENT");
