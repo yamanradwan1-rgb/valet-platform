@@ -134,7 +134,12 @@ describe.runIf(enabled)("Issue463 owned production browser proof", () => {
                   }
                   await rating.getByRole("button",{name:"5 stars",exact:true}).click();
                   if (text !== null) await page.locator("#rating-comment").fill(text);
-                  if (visit.id === first.id) await evidence.capture(page, "guest-en-light-populated");
+                  if (visit.id === first.id) {
+                    await evidence.capture(page, "guest-en-light-populated");
+                    await page.locator("#rating-comment").fill("Excellent service.\nThank you!");
+                    await evidence.capture(page, "guest-en-light-multiline");
+                    await page.locator("#rating-comment").fill(text ?? "");
+                  }
                   const before = proxy.observations();
                   if (drop) proxy.armLostRatingResponse();
                   await page.getByRole("button",{name:"Submit rating",exact:true}).click();
@@ -211,10 +216,21 @@ describe.runIf(enabled)("Issue463 owned production browser proof", () => {
                     await page.keyboard.press("Enter");
                     await expect.poll(() => disclosures.first().getAttribute("aria-expanded")).toBe("true");
                     await evidence.capture(page,"dashboard-"+locale+"-"+theme+"-keyboard-expanded");
+                    await evidence.capture(page,"dashboard-"+locale+"-"+theme+"-section-expanded",feedback);
                     await page.keyboard.press("Enter");
                     await expect.poll(() => disclosures.first().getAttribute("aria-expanded")).toBe("false");
                   }
                 }
+                await page.setViewportSize({width:803,height:600});
+                await evidence.capture(page,"dashboard-en-light-viewport-803");
+                const narrowDisclosures = feedback.locator('button[aria-expanded][aria-controls]');
+                await expect.poll(() => narrowDisclosures.count()).toBe(2);
+                await narrowDisclosures.first().focus();
+                await page.keyboard.press("Enter");
+                await expect.poll(() => narrowDisclosures.first().getAttribute("aria-expanded")).toBe("true");
+                await evidence.capture(page,"dashboard-en-light-section-803-expanded",feedback);
+                await page.keyboard.press("Enter");
+                await expect.poll(() => narrowDisclosures.first().getAttribute("aria-expanded")).toBe("false");
                 for (const width of [320,390,768,1440]) {
                   await page.setViewportSize({width,height:900});
                   await evidence.capture(page,"dashboard-en-light-width-"+width);
