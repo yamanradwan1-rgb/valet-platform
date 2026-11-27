@@ -242,11 +242,11 @@ export async function runP7Step(root, name, command, args, env, state, timeoutMs
       } else if (name !== "issue463-p5-final-races.mjs" && name.endsWith(".mjs") && name.startsWith("issue463-") &&
           !/"result":"PASS","assertions":(?:230|26|7|52)(?:,|\})/u.test(stdout)) {
         fail(new Error("Issue463 SQL proof did not report its assertion receipt: " + name));
-      } else if (name === "real Issue463 browser proof" &&
+      } else if (["real Issue463 browser proof", "real Issue463 historical restore proof"].includes(name) &&
           !/Tests\s+1 passed\s+\(1\)/u.test(
             stdout.replaceAll("\u001b", "").replace(/\[[0-9;]*m/gu, ""),
           )) {
-        fail(new Error("Issue463 browser suite did not prove exactly one passing E2E test."));
+        fail(new Error("Issue463 mounted or historical suite did not prove exactly one passing test."));
       } else { console.log("PASS " + name); done(); }
     };
     // Never print subprocess output: it could contain URI secrets or raw Guest text.

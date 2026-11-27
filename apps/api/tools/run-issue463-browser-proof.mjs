@@ -111,6 +111,10 @@ async function execute() {
       "--dir", "apps/api", "exec", "vitest", "run", "--config",
       "vitest.issue463-browser.config.mjs",
     ], { ...env, RATING_FEEDBACK_STAGE: "P5_TEST" }, state, 1200000);
+    await runP7Step(root, "real Issue463 historical restore proof", "pnpm", [
+      "--dir", "apps/api", "exec", "vitest", "run", "--config",
+      "vitest.issue463-historical.config.mjs",
+    ], proofEnv, state, 300000);
     result = {
       verdict: "PASS", candidate, database: database.database,
       container: target.id, systemId: database.systemId,
