@@ -195,13 +195,22 @@ describe("Issue #463 mounted Guest Rating transport and Class C admission (no DB
       { origin: "https://attacker.example", [GUEST_BROWSER_CSRF_HEADER]: GUEST_BROWSER_CSRF_VALUE },
       { origin: approvedOrigin },
       { origin: approvedOrigin, [GUEST_BROWSER_CSRF_HEADER]: "wrong" },
-      { origin: [approvedOrigin, approvedOrigin], [GUEST_BROWSER_CSRF_HEADER]: GUEST_BROWSER_CSRF_VALUE },
+
     ]) {
       const response = await post(port, encode(scopedBody), { browser: true, headers });
       expect(response.status).toBe(400);
       expect(response.body.code).toBe("REQUEST_INVALID");
       expectSafe(response);
     }
+    const duplicateOrigin = await post(port, encode(scopedBody), { rawHeaders: [
+      "Content-Type", "application/json",
+      "Content-Length", String(encode(scopedBody).length),
+      "Cookie", cookie, "Origin", approvedOrigin, "Origin", approvedOrigin,
+      GUEST_BROWSER_CSRF_HEADER, GUEST_BROWSER_CSRF_VALUE,
+    ] });
+    expect(duplicateOrigin.status).toBe(400);
+    expect(duplicateOrigin.body.code).toBe("REQUEST_INVALID");
+    expectSafe(duplicateOrigin);
     expect(admission).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
 
