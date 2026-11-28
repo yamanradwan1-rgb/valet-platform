@@ -3,6 +3,7 @@ export interface CaptureContext {
   locale: string;
   theme: string | null;
   direction: string;
+  browserPlatform: string;
   dpr: number;
   viewport: { width: number; height: number };
   document: { width: number; height: number };
@@ -12,6 +13,7 @@ export interface CaptureContext {
   fontStatus: string;
   loadedFaces: { family: string; weight: string; style: string }[];
   fontStacks: { heading: string; content: string };
+  layoutBoxes: Record<string, { x: number; y: number; width: number; height: number }>;
   tokens: Record<string, string>;
   browser: string;
 }
@@ -28,6 +30,9 @@ interface BrowserElement {
   clientHeight: number;
   scrollTop: number;
   scrollLeft: number;
+  getBoundingClientRect(): {
+    left: number; top: number; width: number; height: number;
+  };
 }
 interface BrowserRoot extends BrowserElement {
   lang: string;
@@ -58,7 +63,7 @@ declare const window: {
   scrollX: number;
   scrollY: number;
 };
-declare const navigator: { userAgent: string };
+declare const navigator: { userAgent: string; platform: string };
 declare function requestAnimationFrame(callback: () => void): number;
 declare function getComputedStyle(element: BrowserElement): {
   fontFamily: string;
@@ -104,10 +109,28 @@ export async function settledIssue463CaptureContext(page: ContextPage): Promise<
       }
     }
     const style = getComputedStyle(selected);
+    const layoutBoxes: CaptureContext["layoutBoxes"] = {};
+    for (const [label, selector] of [
+      ["heading", "main h2"],
+      ["guest-stars", '[role="group"][aria-label]'],
+      ["guest-comment", "#rating-comment"],
+      ["feedback-heading", "#feedback-heading"],
+      ["feedback-section", '[data-testid="customer-feedback-section"]'],
+      ["feedback-recent", '[data-testid="feedback-recent-list"]'],
+    ]) {
+      const node = document.querySelector(selector);
+      if (!node) continue;
+      const box = node.getBoundingClientRect();
+      layoutBoxes[label] = {
+        x: box.left + window.scrollX, y: box.top + window.scrollY,
+        width: box.width, height: box.height,
+      };
+    }
     return {
       locale: document.documentElement.lang,
       theme: document.documentElement.getAttribute("data-theme"),
       direction: document.documentElement.dir,
+      browserPlatform: navigator.platform,
       dpr: window.devicePixelRatio,
       viewport: { width: window.innerWidth, height: window.innerHeight },
       document: {
@@ -122,6 +145,7 @@ export async function settledIssue463CaptureContext(page: ContextPage): Promise<
       fontStacks: {
         heading: getComputedStyle(heading).fontFamily, content: style.fontFamily,
       },
+      layoutBoxes,
       tokens: Object.fromEntries(tokenNames.map((name) => [name, style.getPropertyValue(name).trim()])),
       browser: navigator.userAgent,
     };

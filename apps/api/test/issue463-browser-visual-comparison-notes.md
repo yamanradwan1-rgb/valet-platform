@@ -38,23 +38,44 @@ evidence of component parity.
 
 - Visual Guest contexts each use a fresh completed visit and one enrollment,
   with locale/theme set before their first real navigation.
+- Each new Guest state now records empty and immediate repeat, actual focused
+  textarea, four-star selected-empty, five-star multiline, and (EN light)
+  authenticated saved-submit state. Actual mounted AR dark/EN light captures
+  widths 320/390/768/1280/1440 with overflow assertion; AR dark additionally
+  captures 390×420 *simulated* reduced viewport. No fake keyboard is claimed.
 - The Dashboard visual tenant is entirely separate from the functional E2E
   tenant. It has five actual completed visits (Nov 6, 7, 12 and twice Nov 13),
   four five-star ratings, two frozen comments, the frozen location label and
   the explicit Nov 1–26 period. The protected real Management UI renders it.
 - Captures record loaded font faces, computed font stacks, scoped CSS tokens,
-  viewport, document, DPR, scroll ancestry, and SHA-256. Section captures
-  crop measured full-page document pixels, reject clipped viewports, and keep
-  the original screenshot pixels.
+  browser platform/UA, host OS/architecture, layout boxes, viewport, document,
+  DPR, scroll ancestry, and SHA-256. Section captures crop measured full-page
+  document pixels, reject clipped viewports, and keep original screenshot
+  pixels. New Dashboard captures all four locale/themes in collapsed, first
+  expanded, second expanded, keyboard focus, closed and repeat states,
+  including 320/390/768/803/1440 responsive states for EN light/AR dark.
 - After P7 runs on its authorized owned PG17, the **offline-only** comparator
   takes the manifest owner and tested SHA:
 
   `node apps/api/tools/issue463-visual-raw-compare.mjs <owner-32hex> <candidate-40hex>`
 
-  It reads immutable frozen images from the pinned Git commit, verifies the
-  candidate PNG hashes, writes absolute RGB diff PNGs and
-  `visual-raw-compare.json` in that owned evidence directory. Its result
-  explicitly states `pixelAcceptance: false`.
+  It reads **both complete, owner-approved ZIPs** from the pinned Git commit,
+  verifies the complete ZIP SHA-256 values and checked-in overlapping PNG
+  hashes, and extracts their original screenshots without altering sources.
+  The approved Windows ZIP entries use backslashes; normalization applies
+  only to in-memory filenames. The comparator writes unmasked absolute RGB
+  diff PNGs and `visual-raw-compare.json` for **18 paired states**, plus
+  repeat-capture A/B variance for 12 pairs. Each comparison records BOTH
+  rectangles of actual overlapped pixels and EXACT unpaired pixels/rectangles
+  on each image, including the 47px Guest toolbar on the frozen side. Frozen
+  reference-only states and real captures without a corresponding frozen
+  image are listed explicitly.
+
+  **Dashboard ZIP snapshots are an isolated standalone mock and the new
+  authenticated section is not geometrically aligned with them.** Dashboard
+  top-left overlaps are raw *diagnostics*, not accepted visual similarity or
+  correct component alignment. No nonzero difference or unmatched pixel is
+  waived. The result always states `pixelAcceptance: false`.
 
 ## Outstanding exact-match blockers
 
@@ -68,6 +89,19 @@ evidence of component parity.
 3. Frozen Dashboard is a standalone mock shell. The authenticated Analytics
    page adds its real layout and padding. No whole-page comparison may be
    claimed pixel-identical by masking those differences.
+4. The archive includes original Guest/Dashboard and mock failure screenshots
+   with no identical state in the new real-UI capture. They appear as
+   `referenceOnly` with exact hashes rather than being silently skipped.
+   Real unknown/conflict/unavailable/error transport-state capture remains a
+   separate, genuine API/proxy testing obligation.
+5. The historical mock gives its four rated visits timestamp
+   `12:00:00Z`; the real visual fixture intentionally uses distinct same-day
+   rated timestamps to obtain deterministic recent ordering. Its civil dates
+   match, but exact timestamp and ID parity are not claimed.
+6. A same-state repeat is environmental *diagnosis*, not proof of a matching
+   browser/OS/font file binary. Physical mobile keyboard, touch, 200% zoom,
+   error states, original production baseline and independent owner VR-01–07
+   verdict are still open.
 
 **No runtime acceptance is claimed for this new commit.** Prime must authorize
 the owned disposable PG17 execution; the raw comparator must then run against

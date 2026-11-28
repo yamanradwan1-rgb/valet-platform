@@ -22,6 +22,8 @@ interface VisualElement {
 interface VisualLocator {
   locator(selector: string): VisualLocator;
   first(): VisualLocator;
+  last(): VisualLocator;
+  nth(index: number): VisualLocator;
   click(): Promise<void>;
   fill(value: string): Promise<void>;
   focus(): Promise<void>;
@@ -37,9 +39,11 @@ interface VisualLocator {
 interface VisualPage {
   goto(url: string): Promise<unknown>;
   setDefaultTimeout(milliseconds: number): void;
+  setViewportSize(size: { width: number; height: number }): Promise<void>;
   locator(selector: string): VisualLocator;
   getByLabel(name: string): VisualLocator;
-  getByRole(role: string, options: { name: string }): VisualLocator;
+  getByRole(role: string, options: { name: string; exact?: boolean }): VisualLocator;
+  getByText(value: string, options?: { exact?: boolean }): VisualLocator;
   getByTestId(name: string): VisualLocator;
   screenshot(options: { path?: string; animations: "disabled"; fullPage: boolean }): Promise<Buffer>;
   evaluate<T>(fn: () => T | Promise<T>): Promise<T>;
@@ -63,6 +67,11 @@ declare const localStorage: {
   setItem(key: string, value: string): void;
   getItem(key: string): string | null;
 };
+declare const document: {
+  activeElement: { id: string } | null;
+  documentElement: { scrollWidth: number };
+};
+declare const window: { innerWidth: number };
 
 const states: VisualState[] = [
   { locale: "ar", theme: "light" },
@@ -99,8 +108,55 @@ async function captureFreshGuestStates(
       await page.goto(customerOrigin + "/#guestToken=" + visit.token);
       await page.locator("#rating-comment").waitFor();
       await assertVisualState(page, state);
-      await evidence.capture(page,
-        `visual-guest-${state.locale}-${state.theme}-empty`);
+      const prefix = `visual-guest-${state.locale}-${state.theme}`;
+      await evidence.capture(page, prefix + "-empty");
+      // A second, separately hashed, same-state screenshot exposes
+      // environmental jitter instead of hiding it behind a pixel tolerance.
+      await evidence.capture(page, prefix + "-empty-repeat");
+      const field = page.locator("#rating-comment");
+      await field.focus();
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe("rating-comment");
+      await evidence.capture(page, prefix + "-empty-focus");
+      const stars = page.locator('[role="group"] button[aria-pressed]');
+      expect(await stars.count()).toBe(5);
+      await stars.nth(3).click();
+      expect(await stars.nth(3).getAttribute("aria-pressed")).toBe("true");
+      await field.focus();
+      await evidence.capture(page, prefix + "-selected-empty");
+      await stars.nth(4).click();
+      await field.fill("Excellent service.\nThank you!");
+      await evidence.capture(page, prefix + "-selected-multiline");
+      if (state.locale === "ar" && state.theme === "dark") {
+        // Exact historical long-text test string, from frozen verify.cjs.
+        await field.fill("نص طويل ".repeat(80) + "x".repeat(200));
+      }
+      if ((state.locale === "ar" && state.theme === "dark") ||
+          (state.locale === "en" && state.theme === "light")) {
+        for (const width of [320, 390, 768, 1280, 1440]) {
+          await page.setViewportSize({ width, height: 844 });
+          expect(await page.evaluate(() =>
+            document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          await evidence.capture(page, prefix + "-width-" + width);
+        }
+        if (state.locale === "ar") {
+          await page.setViewportSize({ width: 390, height: 420 });
+          await field.focus();
+          await evidence.capture(page, prefix + "-reduced-viewport");
+          // This is not a physical mobile keyboard capture.
+          await page.setViewportSize({ width: 390, height: 844 });
+        }
+        if (state.locale === "en") {
+          await page.setViewportSize({ width: 390, height: 844 });
+        }
+      }
+      if (state.locale === "en" && state.theme === "light") {
+        // Actual scoped Guest POST and displayed saved outcome, not a
+        // mocked button state. This disposable visual tenant is isolated
+        // from the preceding P7 functional/E2E tenant.
+        await page.getByRole("button", { name: "Submit rating", exact: true }).click();
+        await page.getByText("Thanks for your feedback.", { exact: true }).waitFor();
+        await evidence.capture(page, prefix + "-saved");
+      }
     } finally {
       await context.close();
     }
@@ -160,13 +216,46 @@ async function captureFreshDashboardStates(
       await expect.poll(() => recent.count()).toBe(4);
       const disclosure = section.locator("button[aria-expanded][aria-controls]");
       await expect.poll(() => disclosure.count()).toBe(2);
+      await expect.poll(() => disclosure.first().getAttribute("aria-expanded")).toBe("false");
+      await expect.poll(() => disclosure.last().getAttribute("aria-expanded")).toBe("false");
+      const prefix = `visual-dashboard-${state.locale}-${state.theme}`;
+      await evidence.capture(page, prefix + "-page-collapsed");
+      await evidence.capture(page, prefix + "-section-collapsed", section);
+      await evidence.capture(page, prefix + "-section-collapsed-repeat", section);
       await disclosure.first().focus();
+      await evidence.capture(page, prefix + "-section-keyboard-focus", section);
       await page.keyboard.press("Enter");
       await expect.poll(() => disclosure.first().getAttribute("aria-expanded")).toBe("true");
-      await evidence.capture(page,
-        `visual-dashboard-${state.locale}-${state.theme}-page-expanded`);
-      await evidence.capture(page,
-        `visual-dashboard-${state.locale}-${state.theme}-section-expanded`, section);
+      await expect.poll(() => disclosure.last().getAttribute("aria-expanded")).toBe("false");
+      await evidence.capture(page, prefix + "-page-expanded");
+      await evidence.capture(page, prefix + "-section-expanded", section);
+      await evidence.capture(page, prefix + "-section-expanded-repeat", section);
+      await disclosure.last().click();
+      await expect.poll(() => disclosure.first().getAttribute("aria-expanded")).toBe("false");
+      await expect.poll(() => disclosure.last().getAttribute("aria-expanded")).toBe("true");
+      await evidence.capture(page, prefix + "-section-second-expanded", section);
+      await disclosure.last().click();
+      await expect.poll(() => disclosure.last().getAttribute("aria-expanded")).toBe("false");
+      await evidence.capture(page, prefix + "-section-collapsed-after-second", section);
+
+      if ((state.locale === "ar" && state.theme === "dark") ||
+          (state.locale === "en" && state.theme === "light")) {
+        for (const width of [320, 390, 768, 803, 1440]) {
+          // The full section is longer at 320px. Increase only viewport
+          // height so its real geometry is captured without a hidden crop.
+          await page.setViewportSize({ width, height: 2200 });
+          await evidence.capture(page, prefix + "-width-" + width + "-page-collapsed");
+          await evidence.capture(page, prefix + "-width-" + width + "-section-collapsed", section);
+          if (width === 320 && state.locale === "ar") {
+            await disclosure.last().click();
+            await expect.poll(() => disclosure.last().getAttribute("aria-expanded")).toBe("true");
+            await evidence.capture(page, prefix + "-width-320-section-second-expanded", section);
+            await disclosure.last().click();
+            await expect.poll(() => disclosure.last().getAttribute("aria-expanded")).toBe("false");
+          }
+        }
+        await page.setViewportSize({ width: 803, height: 1200 });
+      }
     }
   } finally {
     await context.close();

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import process from "node:process";
 import sharp from "sharp";
 
 import type { acquireIssue463BrowserTarget } from "./issue463-browser-target";
@@ -116,6 +117,7 @@ export async function createIssue463BrowserEvidence(target: Target) {
       });
       await writeFile(resolve(directory, "manifest.json"), JSON.stringify({
         candidate: target.candidate, owner: target.owner,
+        host: { platform: process.platform, arch: process.arch, node: process.version },
         synthetic: true, pixelAcceptance: false, captures,
       }, null, 2) + "\n");
     },
