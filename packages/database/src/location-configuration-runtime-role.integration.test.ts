@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { Client, Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { dropFixtureDatabase } from "./drop-fixture-database.js";
 import { expectedCurrentMigrationDirectories } from "./issue304-migration-source-appendix.js";
 
 const adminUrl =
@@ -92,9 +93,12 @@ afterAll(async () => {
   await adminPool?.end();
   const bootstrap = new Client({ connectionString: adminUrl });
   await bootstrap.connect();
-  await bootstrap.query(`DROP DATABASE "${databaseName}" WITH (FORCE)`);
-  await bootstrap.query(`DROP ROLE IF EXISTS "${runtimeRole}"`);
-  await bootstrap.end();
+  try {
+    await dropFixtureDatabase(bootstrap, databaseName);
+    await bootstrap.query(`DROP ROLE IF EXISTS "${runtimeRole}"`);
+  } finally {
+    await bootstrap.end();
+  }
 }, 60_000);
 
 describe("VAL-009B location configuration runtime privileges", () => {
