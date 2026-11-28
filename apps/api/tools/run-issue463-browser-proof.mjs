@@ -18,6 +18,7 @@ import console from "node:console";
 import { dirname, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { snapshotGeneratedDashboardTypes } from "./issue463-p7-generated-types.mjs";
 
 import {
   assertLocalDocker, bootstrapOwnedDatabase,
@@ -108,10 +109,15 @@ async function execute() {
       await runP7Step(root, file, process.execPath,
         ["packages/database/scripts/" + file], proofEnv, state, 180000);
     }
-    await runP7Step(root, "real Issue463 browser proof", "pnpm", [
-      "--dir", "apps/api", "exec", "vitest", "run", "--config",
-      "vitest.issue463-browser.config.mjs",
-    ], { ...env, RATING_FEEDBACK_STAGE: "P5_TEST" }, state, 1200000);
+    const restoreGeneratedTypes = snapshotGeneratedDashboardTypes(root);
+    try {
+      await runP7Step(root, "real Issue463 browser proof", "pnpm", [
+        "--dir", "apps/api", "exec", "vitest", "run", "--config",
+        "vitest.issue463-browser.config.mjs",
+      ], proofEnv, state, 1200000);
+    } finally {
+      restoreGeneratedTypes();
+    }
     await runP7Step(root, "real Issue463 historical restore proof", "pnpm", [
       "--dir", "apps/api", "exec", "vitest", "run", "--config",
       "vitest.issue463-historical.config.mjs",
