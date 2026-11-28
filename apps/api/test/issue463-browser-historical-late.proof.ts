@@ -18,6 +18,8 @@ import { createDispositionSqlAdapter } from
   "../src/modules/guest-access/rating-disposition-sql-adapter";
 import { createIsolatedHistoricalErasureReplay } from
   "./issue463-browser-historical-replay";
+import { interceptHistoricalPg, type HistoricalPgFault } from
+  "./issue463-browser-historical-fault-pg";
 
 type Receipt = {
   approval_id:string; organization_id:string; location_id:string; visit_id:string;
@@ -155,6 +157,59 @@ test("signed ORIGINAL committed erasure restores after expiry; new E action stil
       visitId:randomUUID()})).toBe("UNKNOWN");
     expect(await restored.state()).toMatchObject({state:"PRESENT",
       comment_text:secret,outcome:null});
+    const historical=plan.historicalErases[0]!;
+    const replayOn=(migration:Client)=>createIsolatedHistoricalErasureReplay({
+      assertQuarantined:assertQuarantine,migration,store,verifier:crypt,anchor,
+    });
+    // Real PostgreSQL executes each UPDATE before the test drops its response.
+    // The same backend must roll back both child and command in the same XID.
+    for(const fault of ["AFTER_CHILD","AFTER_RECEIPT"] as HistoricalPgFault[]) {
+      const trapped=interceptHistoricalPg(mRestored,fault);
+      expect(await replayOn(trapped.connection)(historical)).toBe("UNKNOWN");
+      expect(trapped.wasInjected()).toBe(true);
+      expect(await restored.state()).toMatchObject({rating:5,state:"PRESENT",
+        comment_text:secret,outcome:null});
+      const rolledBack=await mRestored.query<{erased_at:Date|null;
+        completed_at:Date|null;executed_by:string|null}>(`
+        SELECT c.erased_at,p.completed_at,p.executed_by
+        FROM public.guest_rating_comments c
+        JOIN public.guest_rating_comment_privacy_commands p
+          ON p.visit_id=c.valet_session_id
+        WHERE c.valet_session_id=$1 AND p.approval_id=$2`,
+      [visit.id,approvalId]);
+      expect(rolledBack.rows).toEqual([{
+        erased_at:null,completed_at:null,executed_by:null,
+      }]);
+    }
+    // Neither missing nor altered signed completion may reach even a SELECT.
+    const originalReceipt=store.events[1]!;
+    const originalHead=store.head;
+    const watched=interceptHistoricalPg(mRestored);
+    const denyOnUntrusted=replayOn(watched.connection);
+    try {
+      store.events.pop();
+      expect(await denyOnUntrusted(historical)).toBe("UNKNOWN");
+      store.events.push(originalReceipt);
+      store.events[1]={...originalReceipt,caseId:randomUUID()};
+      expect(await denyOnUntrusted(historical)).toBe("UNKNOWN");
+      store.events[1]=originalReceipt;
+      store.head={...originalHead,signature:"tampered"};
+      expect(await denyOnUntrusted(historical)).toBe("UNKNOWN");
+    } finally {
+      store.events[1]=originalReceipt;
+      store.head=originalHead;
+    }
+    expect(watched.queryCount()).toBe(0);
+    expect(await restored.state()).toMatchObject({state:"PRESENT",
+      comment_text:secret,outcome:null});
+    // COMMIT succeeds on PG17, only its ACK is lost. Reconciliation must
+    // return ALREADY on the exact signed retry, without a second mutation.
+    const ambiguous=interceptHistoricalPg(mRestored,"COMMIT_ACK_LOST");
+    expect(await replayOn(ambiguous.connection)(historical)).toBe("UNKNOWN");
+    expect(ambiguous.wasInjected()).toBe(true);
+    expect(await restored.state()).toMatchObject({rating:5,state:"ERASED",
+      comment_text:null,outcome:"ERASED",case_id:caseId});
+    expect(await replayOn(mRestored)(historical)).toBe("ALREADY");
     const historyTarget={
       ...restored.replayTarget,
       async eraseTextAndKeepTombstone(visit:typeof scope, proof:typeof plan.historicalErases[number]){
