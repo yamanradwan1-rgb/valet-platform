@@ -13,6 +13,7 @@ import { URL } from "node:url";
 import {
   attestLegacyBinaryBaseline, legacyBinaryCommit,
 } from "./issue463-w20-populated-source.mjs";
+import { oldStaffPushEnvironment } from "./issue463-w20-old-staff-push-env.mjs";
 
 const allowedBaseEnvironment = new Set([
   "path", "pathext", "systemroot", "windir", "temp", "tmp", "home",
@@ -217,21 +218,7 @@ export function oldApiEnv(approvedEnv, port, oldRoot) {
     ANTI_ABUSE_TRUSTED_PROXY_CIDRS: "",
     MFA_PROTECTED_WRITER_ENABLED: "false",
     GUEST_T3_RATE_POLICY: "ACTIVE",
-    // Pinned b02 main.ts validates every Staff Push setting before Nest
-    // bootstrap. Exact acceptedV1 fixture, with both outbound behaviors OFF.
-    STAFF_PUSH_RETRIEVAL_CREATION_ENABLED: "false",
-    STAFF_PUSH_WORKER_SENDING_ENABLED: "false",
-    STAFF_PUSH_ACTIVE_REGISTRATION_STALE_DAYS: "30",
-    STAFF_PUSH_CLEANUP_INTERVAL_HOURS: "24",
-    STAFF_PUSH_RETRIEVAL_INTENT_TTL_SECONDS: "300",
-    STAFF_PUSH_RETRIEVAL_MAX_ATTEMPTS: "4",
-    STAFF_PUSH_RETRIEVAL_POLICY_VERSION: "1",
-    STAFF_PUSH_INTENT_DELIVERY_RETENTION_DAYS: "7",
-    STAFF_PUSH_LEASE_DURATION_SECONDS: "30",
-    STAFF_PUSH_PROVIDER_CALL_TIMEOUT_SECONDS: "10",
-    STAFF_PUSH_RETRY_CAP_SECONDS: "60",
-    STAFF_PUSH_RETRY_MINIMUM_SECONDS: "10",
-    STAFF_PUSH_TERMINAL_REGISTRATION_RETENTION_DAYS: "30",
+    ...oldStaffPushEnvironment,
     DOTENV_CONFIG_PATH: join(oldRoot,
       "apps/api/tools/.issue463-w20-never-read-external-env"),
     NEXT_TELEMETRY_DISABLED: "1",

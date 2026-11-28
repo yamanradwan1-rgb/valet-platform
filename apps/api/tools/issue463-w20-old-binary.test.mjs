@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { oldApiEnv } from "./issue463-w20-old-binary.mjs";
+import { oldStaffPushEnvironment } from "./issue463-w20-old-staff-push-env.mjs";
 
 const database = "issue463_p7_aaaaaaaaaaaa";
 const at = (role, secret) =>
@@ -26,6 +27,12 @@ test("W20 old full AppModule receives only isolated R, Staff and Management cred
   assert.equal(env.STAFF_PUSH_RETRIEVAL_MAX_ATTEMPTS, "4");
   assert.equal(env.STAFF_PUSH_PROVIDER_CALL_TIMEOUT_SECONDS, "10");
   assert.equal(env.STAFF_PUSH_LEASE_DURATION_SECONDS, "30");
+  assert.deepEqual(
+    Object.fromEntries(Object.keys(oldStaffPushEnvironment)
+      .map((name) => [name, env[name]])),
+    oldStaffPushEnvironment,
+    "all pinned Staff Push fields and disabled external behavior preserved",
+  );
   assert.equal(env.DATABASE_URL, fixture.DATABASE_URL);
   assert.equal(env.STAFF_AUTH_WRITER_DATABASE_URL,
     fixture.STAFF_AUTH_WRITER_DATABASE_URL);
