@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { Client, Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { dropFixtureDatabase } from "./drop-fixture-database.js";
 import { backendPid, waitsForBackend } from "./postgres-lock-test-support";
 
 interface PgError extends Error { code?: string }
@@ -137,9 +138,12 @@ afterAll(async () => {
   await adminPool?.end();
   const bootstrap = new Client({ connectionString: adminUrl });
   await bootstrap.connect();
-  await bootstrap.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
-  await bootstrap.query(`DROP ROLE IF EXISTS "${runtimeRole}"`);
-  await bootstrap.end();
+  try {
+    await dropFixtureDatabase(bootstrap, databaseName);
+    await bootstrap.query(`DROP ROLE IF EXISTS "${runtimeRole}"`);
+  } finally {
+    await bootstrap.end();
+  }
 }, 60_000);
 
 describe("MGT-BE-10 SLA runtime database authority", () => {
