@@ -74,8 +74,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lane: ordinary
-            timeoutMinutes: 135
+          - lane: api-standard
+            project: api-postgres-standard
+            timeoutMinutes: 45
+          - lane: api-race
+            project: api-postgres-race
+            timeoutMinutes: 30
+          - lane: database
+            timeoutMinutes: 30
           - lane: issue215
             timeoutMinutes: 20
     env:
@@ -176,18 +182,18 @@ jobs:
             -c 'GRANT vap1_proof_owner, vaylet_staff_session_lock_owner, vaylet_management_writer TO valet WITH ADMIN TRUE, INHERIT FALSE, SET FALSE' \
             -c 'ALTER ROLE valet_ci_bootstrap NOLOGIN PASSWORD NULL'
 
-      - name: Run bounded PostgreSQL API projects sequentially
-        if: ${{ matrix.lane == 'ordinary' }}
-        timeout-minutes: 95
+      - name: Run bounded PostgreSQL API project
+        if: ${{ startsWith(matrix.lane, 'api-') }}
         env:
+          POSTGRES_PROJECT: ${{ matrix.project }}
           VAYLET_ISSUE215_TEST_TARGET: ci
           VAYLET_ISSUE215_CI_POSTGRES_CONTAINER_ID: ${{ job.services.postgres.id }}
           # Diagnostic-only phase timings; no database name, credentials or URLs.
           VAYLET_PG_FIXTURE_TIMING: "1"
-        run: pnpm --filter @valet/api test:postgres
+        run: pnpm --filter @valet/api exec node ../../scripts/test-harness/run-postgres-projects.mjs vitest.config.mjs "$POSTGRES_PROJECT"
 
       - name: Run bounded PostgreSQL database lane
-        if: ${{ matrix.lane == 'ordinary' }}
+        if: ${{ matrix.lane == 'database' }}
         timeout-minutes: 30
         env:
           VAYLET_ISSUE215_TEST_TARGET: ci
