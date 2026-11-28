@@ -79,7 +79,7 @@ jobs:
             timeoutMinutes: 45
           - lane: api-race
             project: api-postgres-race
-            timeoutMinutes: 30
+            timeoutMinutes: 45
           - lane: database
             timeoutMinutes: 30
           - lane: issue215
