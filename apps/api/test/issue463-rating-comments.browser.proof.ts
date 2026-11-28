@@ -9,6 +9,7 @@ import { startIssue463BrowserProxy } from "./issue463-browser-proxy.mjs";
 import { startIssue463BrowserApps, unusedIssue463Port } from "./issue463-browser-apps";
 import { verifyIssue463RatingReads } from "./issue463-browser-rating-reads";
 import { verifyIssue463HttpBoundaries } from "./issue463-browser-http-boundaries";
+import { verifyIssue463HttpMixedCredentialRaces } from "./issue463-browser-mixed-http-races";
 import { verifyIssue463MountedTransportBoundaries } from "./issue463-browser-mounted-transport";
 import { verifyIssue463GuestRetries } from "./issue463-browser-submission-reads";
 import { verifyIssue463LedgerSql } from "./issue463-browser-ledger-proof";
@@ -93,6 +94,7 @@ describe.runIf(enabled)("Issue463 owned production browser proof", () => {
           await verifyIssue463GuestRetries(target, proxy.origin);
           await verifyIssue463HttpBoundaries(target, proxy.origin);
           await verifyIssue463MountedTransportBoundaries(target, apiOrigin);
+          await verifyIssue463HttpMixedCredentialRaces(target, apiOrigin, `http://127.0.0.1:${customerPort}`);
           console.info("P7_MILESTONE RETRIES_VERIFIED");
           await verifyIssue463LedgerSql(target, proxy.origin);
           console.info("P7_MILESTONE LEDGER_SQL_RECONCILED");

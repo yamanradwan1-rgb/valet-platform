@@ -102,6 +102,8 @@ async function execute() {
       "issue463-p2-disposable-smoke.mjs",
       "issue463-db-integrity-lock-proof.mjs",
       "issue463-p2-disposable-privacy-races.mjs",
+      "issue463-p2-mixed-credential-races.mjs",
+      "issue463-p2-credential-privacy-races.mjs",
       "issue463-p5-disposable-projection.mjs",
       "issue463-p5-disposable-ma-lk.mjs",
       "issue463-p5-final-races.mjs",
