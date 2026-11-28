@@ -115,8 +115,8 @@ async function assertPhase(phase, env, state) {
   const result = await runProcess("historical upgrade " + phase,
     [process.execPath, helper, "--" + phase], env, state, 120000);
   const expectation = phase === "before" ?
-    /"result":"PASS","assertions":15,"state":"155_POPULATED","expectedMigrations":155,"runtime":"issue463_p7_runtime"/u :
-    /"result":"PASS","assertions":19,"state":"157_UPGRADED","expectedMigrations":157,"runtime":"issue463_p7_runtime"/u;
+    /"result":"PASS","assertions":16,"state":"155_POPULATED","expectedMigrations":155,"runtime":"issue463_p7_runtime"/u :
+    /"result":"PASS","assertions":20,"state":"157_UPGRADED","expectedMigrations":157,"runtime":"issue463_p7_runtime"/u;
   if (!expectation.test(result.stdout)) {
     throw Error("Issue463 W20 historical " + phase + " receipt missing.");
   }

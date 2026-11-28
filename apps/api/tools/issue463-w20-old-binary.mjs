@@ -173,7 +173,7 @@ function owners(port) {
   if (process.platform !== "win32")
     throw Error("Issue463 W20 old API PID attestation currently requires Windows.");
   const command = "Get-NetTCPConnection -State Listen -LocalPort " + port +
-    " -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess";
+    " -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess; exit 0";
   return execFileSync("powershell.exe", [
     "-NoProfile", "-NonInteractive", "-Command", command,
   ], { encoding: "utf8", timeout: 8000, windowsHide: true })

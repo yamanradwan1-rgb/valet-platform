@@ -69,7 +69,10 @@ const member = id(91004), vehicle = id(91005), visit = id(91006);
 const token = "T".repeat(43);
 const stamp = "2026-10-10T12:34:56.789Z";
 let assertions = 0;
+let step = "TARGET_ATTESTATION";
+let assertionLabel = null;
 function eq(actual, wanted, label) {
+  assertionLabel = label;
   assert.deepEqual(actual, wanted, label);
   assertions++;
 }
@@ -87,6 +90,7 @@ async function expectDenied(sql, params, code, label) {
 }
 
 async function assertRuntime() {
+  step = "R_LOGIN_AND_ROLE_ATTRIBUTES";
   await runtime.connect();
   await runtime.query("SET statement_timeout='10s'");
   const identity = (await runtime.query(
@@ -95,29 +99,40 @@ async function assertRuntime() {
     ["issue463_p7_runtime","issue463_p7_runtime",database],
     "actual independent R login");
   const flags = (await runtime.query(
-    "SELECT rolcanlogin,rolinherit,rolsuper,rolcreatedb,rolcreaterole,rolbypassrls " +
+    "SELECT rolcanlogin,rolinherit,rolsuper,rolcreatedb,rolcreaterole," +
+    "rolreplication,rolbypassrls " +
     "FROM pg_roles WHERE rolname=current_user")).rows[0];
-  eq(Object.values(flags), [true,false,false,false,false,false],
-    "R stays LOGIN NOINHERIT without DDL or bypass authority");
+  eq(Object.values(flags), [true,false,false,false,false,false,false],
+    "R stays LOGIN NOINHERIT without DDL, replication or bypass authority");
+  const memberships = (await runtime.query(
+    "SELECT count(*)::integer AS total FROM pg_auth_members " +
+    "WHERE member=(SELECT oid FROM pg_roles WHERE rolname=current_user)")).rows[0];
+  eq(memberships.total, 0,
+    "R cannot inherit or SET another cluster role");
 
   const rawTables = mode === "--before" ?
     ["public.guest_ratings"] :
     ["public.guest_ratings","public.guest_rating_comments"];
+  step = "R_RAW_TABLE_AND_COLUMN_ACL";
   for (const table of rawTables) {
     const raw = (await runtime.query(
       "SELECT has_table_privilege($1,'SELECT') AS s," +
       "has_table_privilege($1,'INSERT') AS i," +
       "has_table_privilege($1,'UPDATE') AS u," +
       "has_table_privilege($1,'DELETE') AS d," +
-      "has_table_privilege($1,'TRUNCATE') AS t", [table])).rows[0];
-    eq(Object.values(raw), [false,false,false,false,false],
+      "has_table_privilege($1,'TRUNCATE') AS t," +
+      "has_table_privilege($1,'REFERENCES') AS r," +
+      "has_table_privilege($1,'TRIGGER') AS g," +
+      "has_table_privilege($1,'MAINTAIN') AS m", [table])).rows[0];
+    eq(Object.values(raw), Array(8).fill(false),
       "R has no raw table DML privilege on " + table);
     const columns = (await runtime.query(
       "SELECT has_any_column_privilege($1,'SELECT') AS s," +
       "has_any_column_privilege($1,'INSERT') AS i," +
-      "has_any_column_privilege($1,'UPDATE') AS u",
+      "has_any_column_privilege($1,'UPDATE') AS u," +
+      "has_any_column_privilege($1,'REFERENCES') AS r",
       [table])).rows[0];
-    eq(Object.values(columns), [false,false,false],
+    eq(Object.values(columns), [false,false,false,false],
       "R has no raw per-column privileges on " + table);
     await expectDenied("SELECT * FROM " + table + " LIMIT 1", [],
       "42501", "R real raw SELECT denied on " + table);
@@ -126,6 +141,7 @@ async function assertRuntime() {
     "SELECT has_function_privilege(" +
     "'public.guest_rating_submit(text,integer)','EXECUTE') AS permitted"
   )).rows[0].permitted;
+  step = "R_LEGACY_AND_DORMANT_FUNCTION_ACL";
   eq(grant, true, "official provisioning retained only approved old ABI");
   const newWriter = (await runtime.query(
     "SELECT to_regprocedure('public.guest_rating_submit(text,integer,text,uuid)') " +
@@ -140,11 +156,13 @@ async function assertRuntime() {
     eq([Boolean(newWriter),denied], [true,false],
       "157 new writer exists but is dormant for R");
   }
+  step = "R_LEGACY_2ARG_REPLAY";
   const replay = (await runtime.query(
     "SELECT result_code, rated_at FROM public.guest_rating_submit(" +
     "$1::text,$2::integer)", [token,4])).rows[0];
   eq([replay.result_code,replay.rated_at.toISOString()], ["OK",stamp],
     "actual R authorized 2-arg exact idempotent replay");
+  step = "R_NEW_4ARG_DENIAL";
   await expectDenied(
     "SELECT result_code FROM public.guest_rating_submit(" +
     "$1::text,$2::integer,$3::text,$4::uuid)",
@@ -163,6 +181,7 @@ try {
     [database, "issue463_p7_migrator", "issue463_p7_migrator",
       env.RATING_FEEDBACK_ATTESTED_SYSTEM_IDENTIFIER], "owned database identity");
   eq(identity.pg >= 170000 && identity.pg < 180000, true, "PG17 version");
+  step = "EXACT_PRISMA_MIGRATION_LEDGER";
   const ledger = (await client.query(
     "SELECT migration_name,checksum,finished_at,rolled_back_at " +
     "FROM public._prisma_migrations ORDER BY migration_name")).rows;
@@ -177,6 +196,7 @@ try {
   }
   assertions++;
   if (mode === "--before") {
+    step = "HISTORICAL_FIXTURE_AND_SEED";
     eq((await client.query(
       "SELECT to_regclass('public.guest_rating_comments') AS child")).rows[0].child,
     null, "before migration has no child table");
@@ -216,6 +236,7 @@ try {
       throw error;
     }
   } else {
+    step = "FEATURE_CHILD_AND_IMMUTABLE_HISTORY";
     eq((await client.query(
       "SELECT to_regclass('public.guest_rating_comments') IS NOT NULL AS installed"
     )).rows[0].installed, true, "feature child table installed");
@@ -224,6 +245,7 @@ try {
       "WHERE valet_session_id=$1", [visit])).rows[0].n,
     0, "historical numeric rating has no fabricated child");
   }
+  step = "HISTORICAL_RATING_PRESERVATION";
   const historical = (await client.query(
     "SELECT organization_id,location_id,valet_session_id,rating,rated_at " +
     "FROM public.guest_ratings WHERE valet_session_id=$1", [visit])).rows[0];
@@ -236,6 +258,7 @@ try {
     expectedMigrations:expected.length, runtime:"issue463_p7_runtime" }));
 } catch (error) {
   console.error(JSON.stringify({ result:"FAIL", assertions,
+    step, assertion: error?.name === "AssertionError" ? assertionLabel : null,
     code:error.code ?? null, message:"Issue463 populated upgrade proof failed" }));
   process.exitCode = 1;
 } finally {
