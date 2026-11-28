@@ -11,6 +11,8 @@ import { proveCohortBoundaries } from "./issue463-p5-extra-cohort.mjs";
 const target = await assertP7SqlTarget();
 const clients = [];
 const receipt = [];
+// 6 identity + 18 cohort + 33 reader-first + 13 writer-first + 24 expiry.
+const expectedAssertions = 94;
 let currentCase = "identity";
 function eq(actual, expected, label) {
   assert.deepEqual(actual, expected, label);
@@ -208,14 +210,16 @@ try {
     const fresh = await seedFeedbackReaderFixture(migration);
     await expiryRace({ migration, reader, writer, observer, fixture: fresh, spec });
   }
+  currentCase = "exact receipt count";
+  assert.equal(receipt.length, expectedAssertions);
   console.log(JSON.stringify({
-    result: "PASS", assertions: receipt.length, cases: receipt,
+    result: "PASS", assertions: receipt.length, expectedAssertions, cases: receipt,
     scope: "Issue463 additional MA-07/08 LK-02/03/08", candidate: process.env.ISSUE463_P7_CANDIDATE,
   }));
 } catch (error) {
   // Labels are controlled constants; never print assertion payloads or SQL credentials.
   console.error(JSON.stringify({
-    result: "FAIL", assertions: receipt.length, cases: receipt,
+    result: "FAIL", assertions: receipt.length, expectedAssertions, cases: receipt,
     failedCase: currentCase, code: error?.code ?? "ASSERT",
   }));
   process.exitCode = 1;
