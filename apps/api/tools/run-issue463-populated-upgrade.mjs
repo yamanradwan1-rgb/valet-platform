@@ -26,11 +26,14 @@ import {
 } from "./issue463-w20-populated-source.mjs";
 import { startOldBinaryProof } from "./issue463-w20-old-proof.mjs";
 import { runW20Process } from "./issue463-w20-process.mjs";
+import { createCatalogReplay } from "./issue463-w20-catalog-replay.mjs";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const cli = join(root, "packages/database/node_modules/prisma/build/index.js");
 const config = join(root,
   "packages/database/issue463-w20-populated-upgrade.prisma.config.ts");
 const helper = join(root, "packages/database/scripts/issue463-populated-upgrade-proof.mjs");
+const catalogHelper = join(root,
+  "packages/database/scripts/issue463-populated-catalog-proof.mjs");
 const optIn = "I_OWN_DISPOSABLE_463_UPGRADE";
 const incomingSecrets = [
   "DATABASE_URL", "MIGRATION_DATABASE_URL", "STAFF_AUTH_WRITER_DATABASE_URL",
@@ -111,6 +114,22 @@ async function officialS04Key(env, state, stage) {
     env, state, 120000, true);
 }
 
+async function officialStaffWriter(env, state, stage) {
+  const result = await runProcess("official Staff Auth writer at " + stage,
+    [process.execPath, "scripts/provision-staff-auth-writer-role.mjs"],
+    env, state, 180000, true);
+  if (!result.stdout.includes(
+    "Dedicated Staff Auth writer role provisioned and verified.")) {
+    throw Error("Issue463 W20 Staff Auth writer receipt missing at " + stage);
+  }
+  return result.durationMs;
+}
+
+const proveIdempotentProvision = createCatalogReplay({
+  runProcess, catalogHelper, officialS04Key, officialRuntimeProvision,
+  officialStaffWriter,
+});
+
 async function assertPhase(phase, env, state) {
   const result = await runProcess("historical upgrade " + phase,
     [process.execPath, helper, "--" + phase], env, state, 120000);
@@ -125,7 +144,8 @@ async function assertPhase(phase, env, state) {
 
 async function execute(candidate, manifest, mixed) {
   rejectExternalTargets();
-  if (!existsSync(cli) || !existsSync(config) || !existsSync(helper)) {
+  if (!existsSync(cli) || !existsSync(config) ||
+      !existsSync(helper) || !existsSync(catalogHelper)) {
     throw Error("Issue463 W20 pinned Prisma or proof scripts are missing.");
   }
   const pinned = execFileSync(process.execPath, ["-p",
@@ -171,12 +191,11 @@ async function execute(candidate, manifest, mixed) {
     const first = await officialDeploy(env, state);
     await officialS04Key(env, state, 155);
     const beforeProvision = await officialRuntimeProvision(env, state, 155);
+    if (mixed) await officialStaffWriter(env, state, 155);
     const beforeMs = await assertPhase("before", env, state);
+    const catalog155 = await proveIdempotentProvision(155, env, state, mixed);
     let oldBefore;
     if (mixed) {
-      await runProcess("official Staff Auth writer provisioning at 155", [
-        process.execPath, "scripts/provision-staff-auth-writer-role.mjs",
-      ], env, state, 180000, true);
       mixedProof = await startOldBinaryProof(root, env, owner, manifest, state);
       oldBefore = await mixedProof.verify("before");
     }
@@ -184,7 +203,9 @@ async function execute(candidate, manifest, mixed) {
     const second = await officialDeploy(env, state);
     await officialS04Key(env, state, 157);
     const afterProvision = await officialRuntimeProvision(env, state, 157);
+    if (mixed) await officialStaffWriter(env, state, 157);
     const afterMs = await assertPhase("after", env, state);
+    const catalog157 = await proveIdempotentProvision(157, env, state, mixed);
     const oldAfter = mixed ? await mixedProof.verify("after") : undefined;
     result = {
       result: "PASS", candidate,
@@ -197,6 +218,7 @@ async function execute(candidate, manifest, mixed) {
         sameProcessPid: mixedProof.pid,
         oldSourceCommit: mixedProof.oldSourceCommit } : undefined,
       runtime: "issue463_p7_runtime", runtimeProvisionedBothStages: true,
+      officialProvisionReplay: { stage155: catalog155, stage157: catalog157 },
       durationMs: { migrate155: first.durationMs,
         provision155: beforeProvision, before: beforeMs,
         migrate157: second.durationMs, provision157: afterProvision,

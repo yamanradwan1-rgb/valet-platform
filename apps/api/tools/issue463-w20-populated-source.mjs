@@ -15,6 +15,24 @@ export const upgradeMigrations = Object.freeze([
   "20261127000200_issue463_management_feedback_reader_p5",
 ]);
 export const legacyBinaryCommit = "b02cad5eca2011e6be415b6f078206e3615998c3";
+export const legacyS04ReadinessSignatures = Object.freeze([
+  "public.s04_counted(text,text,uuid,bigint,text)",
+  "public.s04_reserve(text,text,uuid,bigint,text)",
+  "public.s04_finalize(uuid,text,text,text,uuid,bigint,text)",
+  "public.s04_guest_classified(text,text,text,integer,integer,integer,integer,integer,integer,integer,uuid,bigint,text)",
+  "public.s04_cleanup_nonces()",
+  "public.cleanup_expired_anti_abuse_events()",
+]);
+export const legacyBrowserReadinessSignatures = Object.freeze([
+  "public.guest_browser_enroll(text,text)",
+  "public.guest_browser_exchange(text,text,text)",
+  "public.guest_browser_prepare_context(text,text,text,text)",
+  "public.guest_browser_switch_context(text,text,text,text)",
+  "public.guest_browser_reconcile_switch(text,text,text)",
+  "public.guest_browser_resolve(text,boolean)",
+  "public.guest_browser_end(text)",
+  "public.guest_browser_rating_submit(text,integer)",
+]);
 
 function git(root, args, options = {}) {
   return execFileSync("git", args, {
@@ -125,6 +143,28 @@ export function attestLegacyBinaryBaseline(root, manifest) {
     "pinned old Nest bootstrap requires explicit loopback-only control");
   assert.match(main, /app\.listen\(port, "127\.0\.0\.1"\)/u,
     "pinned old Nest bootstrap supports loopback-only binding");
+  const readiness = git(root, ["show", legacyBinaryCommit +
+    ":apps/api/src/common/database/runtime-database-readiness.ts"])
+    .toString("utf8");
+  for (const signature of [
+    ...legacyS04ReadinessSignatures, ...legacyBrowserReadinessSignatures]) {
+    assert.ok(readiness.includes("'" + signature + "'"),
+      "pinned old readiness SQL changed for " + signature);
+  }
+  const pushPolicy = git(root, ["show", legacyBinaryCommit +
+    ":apps/api/src/modules/staff-push/staff-push-operational-policy.ts"])
+    .toString("utf8");
+  assert.match(main,/readStaffPushOperationalPolicy\(process\.env\)/u,
+    "old binary validates Staff Push before Nest startup");
+  for (const [field, value] of [
+    ["activeRegistrationStaleDays",30],["cleanupIntervalHours",24],
+    ["intentDeliveryRetentionDays",7],["intentTtlSeconds",300],
+    ["leaseDurationSeconds",30],["maxAttempts",4],["policyVersion",1],
+    ["providerCallTimeoutSeconds",10],["retryCapSeconds",60],
+    ["retryMinimumSeconds",10],["terminalRegistrationRetentionDays",30]]) {
+    assert.ok(pushPolicy.includes(field + ": " + value),
+      "pinned Staff Push acceptedV1 constant changed: " + field);
+  }
   return legacyBinaryCommit;
 }
 

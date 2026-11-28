@@ -20,6 +20,12 @@ test("W20 old full AppModule receives only isolated R, Staff and Management cred
   assert.equal(env.PORT, "57819");
   assert.equal(env.ISSUE300_R2_LOCAL_API_ONLY, "1");
   assert.equal(env.MFA_PROTECTED_WRITER_ENABLED, "false");
+  assert.equal(env.STAFF_PUSH_RETRIEVAL_CREATION_ENABLED, "false");
+  assert.equal(env.STAFF_PUSH_WORKER_SENDING_ENABLED, "false");
+  assert.equal(env.STAFF_PUSH_RETRIEVAL_INTENT_TTL_SECONDS, "300");
+  assert.equal(env.STAFF_PUSH_RETRIEVAL_MAX_ATTEMPTS, "4");
+  assert.equal(env.STAFF_PUSH_PROVIDER_CALL_TIMEOUT_SECONDS, "10");
+  assert.equal(env.STAFF_PUSH_LEASE_DURATION_SECONDS, "30");
   assert.equal(env.DATABASE_URL, fixture.DATABASE_URL);
   assert.equal(env.STAFF_AUTH_WRITER_DATABASE_URL,
     fixture.STAFF_AUTH_WRITER_DATABASE_URL);
