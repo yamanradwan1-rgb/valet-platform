@@ -10,6 +10,9 @@ import { assertP7SqlTarget } from "../../../apps/api/tools/issue463-browser-proo
 import { seedMixedRaceFixture } from "./issue463-p2-mixed-race-fixture.mjs";
 
 const target=await assertP7SqlTarget();
+// Count only successful eq()/blocked() assertions; receipt guards below
+// deliberately do not increment this number.
+const EXPECTED_ASSERTIONS=48,EXPECTED_SCENARIOS=9;
 const clients=[],receipt=[];
 let assertions=0;
 function eq(actual,expected,label) {
@@ -213,13 +216,23 @@ try {
       if(pending) await Promise.allSettled([pending]);
     }
   }
+  assert.equal(assertions,EXPECTED_ASSERTIONS,"DB07/PR05 counted assertion contract");
+  assert.equal(receipt.length,EXPECTED_SCENARIOS,"DB07/PR05 scenario contract");
   console.log(JSON.stringify({result:"PASS",scope:"DB07/PR05",
-    assertions,scenarios:receipt.length,receipt,
     candidate:process.env.ISSUE463_P7_CANDIDATE,
-    database:target.database,system:target.system}));
+    database:target.database,system:target.system,
+    assertions,expectedAssertions:EXPECTED_ASSERTIONS,
+    scenarios:receipt.length,expectedScenarios:EXPECTED_SCENARIOS,receipt}));
 } catch(error) {
-  console.error(JSON.stringify({result:"FAIL",scope:"DB07/PR05",assertions,
-    code:error?.code??"ASSERT",reason:error?.message}));
+  console.error(JSON.stringify({result:"FAIL",scope:"DB07/PR05",
+    candidate:process.env.ISSUE463_P7_CANDIDATE,
+    database:target.database,system:target.system,
+    assertions,expectedAssertions:EXPECTED_ASSERTIONS,
+    scenarios:receipt.length,expectedScenarios:EXPECTED_SCENARIOS,
+    errorLabel:error?.code==="ERR_ASSERTION"
+      ?"ASSERTION_FAILED":"SQL_OR_SETUP_FAILED",
+    code:typeof error?.code==="string" && /^[A-Z0-9]{5}$/.test(error.code)
+      ?error.code:"NON_SQLSTATE"}));
   process.exitCode=1;
 } finally {
   for(const client of clients) await client.query("ROLLBACK").catch(()=>undefined);

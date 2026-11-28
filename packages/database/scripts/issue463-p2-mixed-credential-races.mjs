@@ -9,6 +9,9 @@ import { assertP7SqlTarget } from "../../../apps/api/tools/issue463-browser-proo
 import { seedMixedRaceFixture } from "./issue463-p2-mixed-race-fixture.mjs";
 
 const target=await assertP7SqlTarget();
+// Count only successful eq()/waitBlocked() assertions; receipt guards below
+// deliberately do not increment this number.
+const EXPECTED_ASSERTIONS=101,EXPECTED_SCENARIOS=12;
 const clients=[];
 let assertions=0;
 const receipt=[];
@@ -160,13 +163,23 @@ try {
       await Promise.allSettled([p1,p2].filter(Boolean));
     }
   }
+  assert.equal(assertions,EXPECTED_ASSERTIONS,"DB05/06 counted assertion contract");
+  assert.equal(receipt.length,EXPECTED_SCENARIOS,"DB05/06 scenario contract");
   console.log(JSON.stringify({result:"PASS",scope:"DB05/DB06",
-    assertions,scenarios:receipt.length,receipt,
     candidate:process.env.ISSUE463_P7_CANDIDATE,
-    database:target.database,system:target.system}));
+    database:target.database,system:target.system,
+    assertions,expectedAssertions:EXPECTED_ASSERTIONS,
+    scenarios:receipt.length,expectedScenarios:EXPECTED_SCENARIOS,receipt}));
 } catch(error) {
   console.error(JSON.stringify({result:"FAIL",scope:"DB05/DB06",
-    assertions,code:error?.code??"ASSERT",reason:error?.message}));
+    candidate:process.env.ISSUE463_P7_CANDIDATE,
+    database:target.database,system:target.system,
+    assertions,expectedAssertions:EXPECTED_ASSERTIONS,
+    scenarios:receipt.length,expectedScenarios:EXPECTED_SCENARIOS,
+    errorLabel:error?.code==="ERR_ASSERTION"
+      ?"ASSERTION_FAILED":"SQL_OR_SETUP_FAILED",
+    code:typeof error?.code==="string" && /^[A-Z0-9]{5}$/.test(error.code)
+      ?error.code:"NON_SQLSTATE"}));
   process.exitCode=1;
 } finally {
   for(const client of clients) await client.query("ROLLBACK").catch(()=>undefined);
