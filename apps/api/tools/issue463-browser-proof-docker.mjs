@@ -85,7 +85,38 @@ function psql(id, sql, db = "postgres") {
   ], sql).stdout.trim();
 }
 
-export async function createOwnedPg17(owner, adminPassword, rememberAllocation) {
+// Optional owned MA11-only logging profile. Defaults remain unchanged for P7.
+// When selected, all PostgreSQL logs live inside the already-attested PGDATA
+// tmpfs, never in a host bind or an exported evidence file.
+export const MA11_NESTED_PG_OPTIONS = Object.freeze([
+  "postgres", "-c", "shared_preload_libraries=auto_explain",
+  "-c", "logging_collector=on",
+  "-c", "log_destination=jsonlog",
+  "-c", "log_directory=ma11_nested_logs",
+  "-c", "log_filename=ma11_nested",
+  "-c", "log_rotation_age=0",
+  "-c", "log_rotation_size=0",
+  "-c", "log_statement=none",
+  "-c", "log_min_error_statement=panic",
+  "-c", "log_parameter_max_length=0",
+  "-c", "log_parameter_max_length_on_error=0",
+  "-c", "log_min_duration_statement=-1",
+  "-c", "auto_explain.log_min_duration=-1",
+  "-c", "auto_explain.log_parameter_max_length=0",
+]);
+
+export function ownedPg17QueryProfile(options) {
+  if (options === undefined) return [];
+  if (options?.ma11Nested !== true || Object.keys(options).length !== 1) {
+    throw new Error("Unrecognized Issue463 disposable container profile.");
+  }
+  return MA11_NESTED_PG_OPTIONS;
+}
+
+export async function createOwnedPg17(
+  owner, adminPassword, rememberAllocation, options = undefined,
+) {
+  const postgresArgs = ownedPg17QueryProfile(options);
   assertLocalDocker();
   if (!/^[0-9a-f]{32}$/.test(owner) ||
     !/^[A-Za-z0-9_-]{43}$/.test(adminPassword)) {
@@ -106,7 +137,7 @@ export async function createOwnedPg17(owner, adminPassword, rememberAllocation) 
     "--tmpfs", "/var/lib/postgresql/data:rw,size=1g",
     "-p", "127.0.0.1::5432",
     "-e", "POSTGRES_PASSWORD=" + adminPassword,
-    P7_IMAGE,
+    P7_IMAGE, ...postgresArgs,
   ]).stdout.trim();
   // Keep id even when initial attestation fails; cleanup requires re-attestation.
   rememberAllocation({ id, name });

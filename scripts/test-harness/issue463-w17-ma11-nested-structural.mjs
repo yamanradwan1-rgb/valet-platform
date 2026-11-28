@@ -94,3 +94,76 @@ export function summarizeMa11LatencyWindow({ scope, phase, newMs, legacyMs }) {
     acceptanceEligible: false,
   };
 }
+
+// PostgreSQL jsonlog's message includes the auto_explain JSON plan and its
+// original Query Text. Both are UNTRUSTED; no query text or IDs are returned.
+// Attribution requires a unique, separately connected runtime backend for
+// each scope that executes exactly one actual P5 call after setup.
+export function extractOwnedP5NestedPlans(rawJsonl, witnesses) {
+  if (typeof rawJsonl !== "string" || rawJsonl.length > 2_000_000 ||
+      !Array.isArray(witnesses) || witnesses.length !== 2 ||
+      new Set(witnesses.map((item) => item.scope)).size !== 2 ||
+      witnesses.some((item) =>
+        !["CA", "LM"].includes(item.scope) ||
+        !Number.isInteger(item.pid) || item.pid <= 0 ||
+        item.app !== "issue463_ma11_nested_" + item.scope ||
+        !/^issue463_p7_[a-f0-9]{12}$/u.test(item.db ?? ""))) {
+    throw new Error("MA11 nested log provenance witnesses invalid.");
+  }
+  const lines = rawJsonl.split(/\r?\n/u).filter(Boolean);
+  if (lines.length > 1000) throw new Error("MA11 nested log span unbounded.");
+  const results = {};
+  for (const witness of witnesses) {
+    const plans = [];
+    let actualP5Outer = 0;
+    for (const line of lines) {
+      let row;
+      try { row = JSON.parse(line); }
+      catch { throw new Error("MA11 JSON log span is not complete."); }
+      if (row.pid !== witness.pid || row.application_name !== witness.app) continue;
+      if (row.user !== "issue463_p7_runtime" || row.dbname !== witness.db) {
+        throw new Error("MA11 nested backend scope/principal changed.");
+      }
+      const message = row.message;
+      if (typeof message !== "string" ||
+          !/^duration: [0-9.]+ ms\s+plan:\s*\{/u.test(message)) continue;
+      const start = message.indexOf("{");
+      let decoded;
+      try { decoded = JSON.parse(message.slice(start)); }
+      catch { throw new Error("MA11 nested auto_explain JSON invalid."); }
+      // PostgreSQL's auto_explain.c changes Explain's JSON [ ... ] into a
+      // single { ... } object before passing it to ereport() (PG17 source).
+      if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) {
+        throw new Error("MA11 nested auto_explain shape invalid.");
+      }
+      const document = decoded;
+      const sourceText = document?.["Query Text"];
+      // Query Text is validated in memory and never copied into evidence.
+      if (typeof sourceText !== "string") {
+        throw new Error("MA11 cannot attest nested plan query provenance.");
+      }
+      const structural = sanitizedNestedExplain(document);
+      if (sourceText.startsWith("SELECT public.management_rating_feedback_projection(") &&
+          sourceText.includes("$9::date")) {
+        actualP5Outer++;
+      } else if (structural.nodes.some((node) =>
+        node.nodeType !== "Result" && node.nodeType !== "OTHER")) {
+        plans.push(structural);
+      }
+    }
+    if (actualP5Outer !== 1 || plans.length === 0 || plans.length > 24) {
+      throw new Error("MA11 requires one actual P5 call and nested SQL evidence.");
+    }
+    results[witness.scope] = {
+      captureKind: "ACTUAL_P5_NESTED_AUTO_EXPLAIN",
+      actualP5ProvenanceVerified: true,
+      nestedPlanCount: plans.length,
+      // Plans are scoped to a single runtime PID and exact P5 statement;
+      // they were not generated from the diagnostic mirror SQL.
+      nestedPlans: plans.map(({ actualP5ProvenanceVerified, ...item }) => item),
+      rawLogsExported: false,
+      physicalCacheColdProven: false,
+    };
+  }
+  return results;
+}

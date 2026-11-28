@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   sanitizedNestedExplain, summarizeMa11LatencyWindow,
+  extractOwnedP5NestedPlans,
 } from "./issue463-w17-ma11-nested-structural.mjs";
 
 test("nested EXPLAIN allows structural metrics but never SQL or parameters", () => {
@@ -67,4 +68,48 @@ test("MA11 analysis distinguishes one fresh first call from 36 warm pairs", () =
     scope: "CA", phase: "warmed_interleaved",
     newMs: [10], legacyMs: [8],
   }));
+});
+
+test("actual scoped nested jsonlog includes one outer P5 plus measured child plans", () => {
+  const secret = "postgresql://private:password@host/private";
+  const db = "issue463_p7_012345abcdef";
+  const line = (scope, pid, query, node, extra = {}) => JSON.stringify({
+    timestamp: "2026-11-28T19:30:00.000Z",
+    user: "issue463_p7_runtime", dbname: db,
+    pid, application_name: "issue463_ma11_nested_" + scope,
+    message: "duration: 3.41 ms  plan:\n" +
+      JSON.stringify({
+        "Query Text": query, "Execution Time": 3.41,
+        Plan: { "Node Type": node, "Actual Rows": 4,
+          "Shared Hit Blocks": 12, "Actual Loops": 1,
+          Filter: secret },
+      }),
+    detail: secret, ...extra,
+  });
+  const witnesses = [
+    { scope: "CA", pid: 1001, app: "issue463_ma11_nested_CA", db },
+    { scope: "LM", pid: 1002, app: "issue463_ma11_nested_LM", db },
+  ];
+  const raw = [
+    line("CA", 1001, "SELECT public.management_rating_feedback_projection($1::uuid,$9::date)", "Result"),
+    line("CA", 1001, "SELECT id FROM valet_sessions WHERE token='" + secret + "'", "Index Scan"),
+    line("LM", 1002, "SELECT public.management_rating_feedback_projection($1::uuid,$9::date)", "Result"),
+    line("LM", 1002, "SELECT id FROM guest_ratings WHERE token='" + secret + "'", "Seq Scan"),
+  ].join("\n") + "\n";
+  const report = extractOwnedP5NestedPlans(raw, witnesses);
+  assert.equal(report.CA.actualP5ProvenanceVerified, true);
+  assert.equal(report.LM.actualP5ProvenanceVerified, true);
+  assert.equal(report.CA.nestedPlanCount, 1);
+  assert.equal(report.LM.nestedPlans[0].nodes[0].sharedHitBlocks, 12);
+  assert.equal(report.CA.rawLogsExported, false);
+  assert.ok(!JSON.stringify(report).includes(secret));
+  assert.ok(!JSON.stringify(report).includes("valet_sessions"));
+  assert.throws(() => extractOwnedP5NestedPlans(
+    raw.replace("issue463_ma11_nested_LM", "wrong_application"),
+    witnesses,
+  ));
+  assert.throws(() => extractOwnedP5NestedPlans(
+    raw.replace('"user":"issue463_p7_runtime"', '"user":"postgres"'),
+    witnesses,
+  ));
 });

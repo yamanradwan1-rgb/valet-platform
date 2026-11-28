@@ -4,6 +4,11 @@ import { performance } from "node:perf_hooks";
 import pg from "pg";
 import { assertP7SqlTarget } from "../../../apps/api/tools/issue463-browser-proof-sql-target.mjs";
 import { seedFeedbackReaderFixture } from "./issue463-p5-disposable-fixture.mjs";
+import {
+  summarizeMa11LatencyWindow,
+} from "../../../scripts/test-harness/issue463-w17-ma11-nested-structural.mjs";
+import { captureOwnedMa11NestedPlans } from "./issue463-ma11-nested-query-proof.mjs";
+import { measureMa11FirstConnection } from "./issue463-ma11-first-connection.mjs";
 
 await assertP7SqlTarget();
 const migration = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL });
@@ -19,6 +24,7 @@ const percentile = (values, ratio) => {
 };
 const round = (n) => Math.round(n * 1000) / 1000;
 const bytes = (value) => Buffer.byteLength(JSON.stringify(value), "utf8");
+const queryProof = process.env.ISSUE463_MA11_QUERY_PROOF === "ENABLE_OWNED_NESTED";
 const plan = async (client, sql, args) => {
   const { rows } = await client.query(
     "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, args);
@@ -168,8 +174,16 @@ try {
   for (const [name, args, scope] of [
     ["CA",ca,null],["LM",lm,fixture.ids.active]]) {
     const legacyArgs=[fixture.ids.org,scope,from,to];
-    const expanded = (await runtime.query(newSql,args)).rows[0].value;
-    const numeric = (await runtime.query(oldSql,legacyArgs)).rows[0].value;
+    const first = queryProof
+      ? await measureMa11FirstConnection({
+        pg,url:process.env.DATABASE_URL,scope:name,newSql,oldSql,
+        args,legacyArgs,
+      })
+      : null;
+    const expanded = first?.values.new ??
+      (await runtime.query(newSql,args)).rows[0].value;
+    const numeric = first?.values.old ??
+      (await runtime.query(oldSql,legacyArgs)).rows[0].value;
     const stripped = {
       ...expanded,recentRatings:expanded.recentRatings.map(({comment,...row})=>row),
     };
@@ -179,6 +193,8 @@ try {
       typeof row.comment === "string" || row.comment === null));
     assert.ok(expanded.recentRatings.every(row =>
       !row.comment || Buffer.byteLength(row.comment,"utf8")<=4000));
+    assert.equal(expanded.recentRatings.filter(row => row.comment !== null).length,
+      4,name+" exactly four comments");
     // Warm-up excluded. Interleave/alternate ordering for 36 paired reads.
     for(let i=0;i<3;i++){
       await runtime.query(newSql,args);
@@ -214,6 +230,13 @@ try {
       ratedVisits: expanded.ratedVisits, parity: true,
       functionPlan,legacyPlan,boundedInnerPlan,
       latestComments: expanded.recentRatings.filter(row => row.comment !== null).length,
+      ...(first ? {
+        firstConnection: first.firstConnection,
+        warmWindow: summarizeMa11LatencyWindow({
+          scope:name, phase:"warmed_interleaved",
+          newMs:latencies, legacyMs:oldLatencies,
+        }),
+      } : {}),
     };
   }
   // Force one revoker-first transaction to show bounded NOWAIT lock failure.
@@ -230,14 +253,23 @@ try {
   } finally {await migration.query("ROLLBACK");}
   assert.equal(lockFailureCode,"55P03","revoker-first NOWAIT");
   assert.ok(lockElapsedMs < 2000,"bounded lock timeout");
+  const nested = queryProof
+    ? await captureOwnedMa11NestedPlans({
+      pg,env:process.env,newSql,ca,lm,
+    }) : null;
   console.log("MA11_EVIDENCE "+JSON.stringify({
     verdict:"PASS", postgresMajor:17,from,to,highVolumeInserted:added,
     highVolumeRated:added*4/5, scopes:measurements,
     lockContention:{code:lockFailureCode,elapsedMs:lockElapsedMs},
+    ...(nested ? {actualNestedPlans:nested} : {}),
     caveat:"EXPLAIN function Result node hides PL/pgSQL internal child statement plans",
   }));
 } catch(error) {
-  console.error("MA11_FAILURE "+JSON.stringify({code:error.code??"ASSERT",message:error.message}));
+  // No SQL, server log lines, query parameters, credential URLs or comment
+  // text may escape the test-only worker into terminal or CI evidence.
+  const code=typeof error?.code==="string" &&
+    /^[0-9A-Z_]{1,30}$/u.test(error.code)?error.code:"ASSERT";
+  console.error("MA11_FAILURE "+JSON.stringify({code}));
   process.exitCode=1;
 } finally {
   await runtime.end().catch(()=>{});

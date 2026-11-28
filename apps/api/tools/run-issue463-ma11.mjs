@@ -24,6 +24,7 @@ const foreignSecrets=[
   "MFA_WRITER_DATABASE_URL","MANAGEMENT_WRITER_DATABASE_URL",
   "RATING_FEEDBACK_APPROVER_DATABASE_URL",
   "RATING_FEEDBACK_EXECUTOR_DATABASE_URL",
+  "ISSUE463_MA11_ADMIN_DATABASE_URL",
   "ANTI_ABUSE_SQL_PROOF_SECRET_B64URL",
   "ANTI_ABUSE_HMAC_SECRET_B64URL",
   "MFA_ACTIVITY_PROOF_SECRET_B64URL",
@@ -34,6 +35,10 @@ const cmd=(args)=>execFileSync("git",args,{
 const state={interrupted:false,stopChild:null,child:null};
 const interrupt=()=>{state.interrupted=true;state.stopChild?.();};
 function assertEntry() {
+  if (process.env.ISSUE463_MA11_QUERY_PROOF !== undefined &&
+      process.env.ISSUE463_MA11_QUERY_PROOF !== "ENABLE_OWNED_NESTED") {
+    throw new Error("MA11 query-only mode is not explicitly enabled.");
+  }
   if(process.env.ISSUE463_MA11_DISPOSABLE!==explicit ||
      process.env.NODE_ENV==="production" || process.env.CI!==undefined ||
      process.env.GITHUB_ACTIONS!==undefined ||
@@ -59,7 +64,7 @@ async function workload(env) {
       "packages/database/scripts/issue463-ma11-workload.mjs",
     ],{cwd:root,env,stdio:["ignore","pipe","pipe"],windowsHide:true});
     state.child=child;
-    let stdout="",stderr="",settled=false;
+    let stdout="",stderr="",settled=false,outputExceeded=false;
     const stop=()=>{
       if(child.pid && child.exitCode===null){
         if(process.platform==="win32"){
@@ -70,13 +75,19 @@ async function workload(env) {
     };
     state.stopChild=stop;
     const timer=setTimeout(()=>{state.interrupted=true;stop();},240000);
-    child.stdout.on("data",x=>{stdout=(stdout+x.toString()).slice(-16000);});
+    child.stdout.on("data",x=>{
+      stdout+=x.toString();
+      if(stdout.length>200000){
+        outputExceeded=true;
+        stdout=stdout.slice(-200000);
+      }
+    });
     child.stderr.on("data",x=>{stderr=(stderr+x.toString()).slice(-5000);});
     const finish=(code)=>{
       if(settled)return;
       settled=true;clearTimeout(timer);state.stopChild=null;state.child=null;
       const receipt=stdout.split(/\r?\n/u).find(x=>x.startsWith("MA11_EVIDENCE "));
-      if(code===0 && receipt && !state.interrupted){
+      if(code===0 && receipt && !state.interrupted && !outputExceeded){
         try {
           const parsed=JSON.parse(receipt.slice("MA11_EVIDENCE ".length));
           if(parsed.verdict!=="PASS")throw Error();
@@ -93,6 +104,7 @@ async function workload(env) {
 }
 async function main(){
   const candidate=assertEntry();
+  const queryProof=process.env.ISSUE463_MA11_QUERY_PROOF==="ENABLE_OWNED_NESTED";
   const owner=randomBytes(16).toString("hex");
   const passwords=newP7Passwords();
   let allocated,receipt;
@@ -100,7 +112,7 @@ async function main(){
   process.on("SIGTERM",interrupt);
   try{
     const target=await createOwnedPg17(owner,passwords.postgres,
-      value=>{allocated=value;});
+      value=>{allocated=value;},queryProof?{ma11Nested:true}:undefined);
     const database=await bootstrapOwnedDatabase(target,owner,passwords);
     const configured=createP7Credentials(root,owner,{
       ...target,candidate:candidate.rev,systemId:database.systemId,
@@ -109,7 +121,16 @@ async function main(){
     assert.equal(await assertMigrationTarget(root,env,false),candidate.count);
     await provisionP7(root,env,state);
     if(state.interrupted)throw new Error("MA11 interrupted before workload.");
-    const measured=await workload({...env,RATING_FEEDBACK_STAGE:"P5_TEST"});
+    const adminUrl=new URL(env.MIGRATION_DATABASE_URL);
+    adminUrl.username="postgres";
+    adminUrl.password=passwords.postgres;
+    const measured=await workload({
+      ...env,RATING_FEEDBACK_STAGE:"P5_TEST",
+      ...(queryProof?{
+        ISSUE463_MA11_QUERY_PROOF:"ENABLE_OWNED_NESTED",
+        ISSUE463_MA11_ADMIN_DATABASE_URL:adminUrl.toString(),
+      }:{}),
+    });
     receipt={
       ...measured,candidate:candidate.rev,
       image:"sha256:ab20e934b27ba3ff927c1b4c9ff8cf6c32f315f743efe68dd3441182a87fb085",
@@ -125,7 +146,8 @@ async function main(){
     }
   }
   if(!receipt)throw new Error("MA11 missing measured receipt.");
-  console.log("MA11_FINAL "+JSON.stringify({...receipt,cleanup:"VERIFIED"}));
+  console.log((queryProof?"MA11_QUERY_FINAL ":"MA11_FINAL ")+
+    JSON.stringify({...receipt,cleanup:"VERIFIED"}));
 }
 main().catch(error=>{
   console.error("MA11_BLOCKED "+(
