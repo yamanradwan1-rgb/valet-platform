@@ -75,8 +75,8 @@ export async function seedIssue463VisualFixture(target: Target) {
           `INSERT INTO public.guest_rating_comments
              (organization_id,location_id,valet_session_id,comment_text,
               state,retention_expires_at,notice_version)
-           VALUES ($1,$2,$3,$4,'PRESENT',clock_timestamp()+interval '30 days',1)`,
-          [tenant.organizationId, tenant.locationId, visit.id, record.comment],
+           VALUES ($1,$2,$3,$4,'PRESENT',$5::timestamptz+interval '30 days',1)`,
+          [tenant.organizationId, tenant.locationId, visit.id, record.comment, record.rated],
         );
         if (child.rowCount !== 1) throw Error("Issue463 visual comment insertion failed.");
       }
@@ -95,6 +95,21 @@ export async function seedIssue463VisualFixture(target: Target) {
       if (JSON.stringify(count.rows) !==
           JSON.stringify([{ eligible: 5, rated: 4, five: 4, comments: 2 }])) {
         throw Error("Issue463 frozen visual fixture cohort mismatch.");
+      }
+      const retention = await client.query<{ matches: number }>(
+        `SELECT count(*)::integer AS matches
+         FROM public.guest_rating_comments AS c
+         JOIN public.guest_ratings AS r
+           ON r.organization_id=c.organization_id
+          AND r.location_id=c.location_id
+          AND r.valet_session_id=c.valet_session_id
+         WHERE c.organization_id=$1 AND c.location_id=$2
+           AND c.state='PRESENT'
+           AND c.retention_expires_at=r.rated_at+interval '30 days'`,
+        [tenant.organizationId, tenant.locationId],
+      );
+      if (retention.rows[0]?.matches !== 2) {
+        throw Error("Issue463 frozen visual comment retention differs from rated_at.");
       }
       await client.query("COMMIT");
     } catch (error) {
