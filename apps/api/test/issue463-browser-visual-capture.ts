@@ -169,8 +169,9 @@ async function captureFreshDashboardStates(
   const fixture = await seedIssue463VisualFixture(target);
   await fixture.prepareDashboardCohort();
   const context = await browser.newContext({
-    // A whole 742px feedback section must fit below the real Analytics header.
-    viewport: { width: 803, height: 1200 }, deviceScaleFactor: 1,
+    // Expanded real feedback may extend beyond a 1200px high authenticated
+    // shell at width 803. Never hide clipping in the screenshot comparator.
+    viewport: { width: 803, height: 2200 }, deviceScaleFactor: 1,
     serviceWorkers: "block",
   });
   try {
@@ -254,7 +255,7 @@ async function captureFreshDashboardStates(
             await expect.poll(() => disclosure.last().getAttribute("aria-expanded")).toBe("false");
           }
         }
-        await page.setViewportSize({ width: 803, height: 1200 });
+        await page.setViewportSize({ width: 803, height: 2200 });
       }
     }
   } finally {
