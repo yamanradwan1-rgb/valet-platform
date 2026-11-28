@@ -41,7 +41,7 @@ export async function verifyMigrationHistory(url, expected, database) {
   } finally { await client.end(); }
 }
 
-export async function removeFixture(identity, database, runtimeRole) {
+export async function removeFixture(identity, database, runtimeRole, options = {}) {
   const suffix = `[1-8]`;
   const prefix = identity?.prefix;
   if (!/^[a-f0-9]{12}$/u.test(prefix ?? "") ||
@@ -50,26 +50,49 @@ export async function removeFixture(identity, database, runtimeRole) {
     throw new Error("A/B teardown refused an unowned fixture name.");
   }
   const base = dbUrl(identity, "valet", "valet", identity.migratorSecret);
-  const client = new Client({ connectionString: base });
-  await client.connect();
+  const client = options.client ?? new Client({ connectionString: base });
+  const step = options.stage ?? (async (_name, action) => action());
+  let problem;
   try {
-    const { rows } = await client.query(
-      `SELECT pg_get_userbyid(datdba) AS owner
-       FROM pg_database WHERE datname=$1`, [database]);
-    if (rows.length > 1 || (rows[0] && rows[0].owner !== "valet")) {
-      throw new Error("Owned fixture database identity cannot be confirmed.");
+    await step("fixture_teardown_connect", () => client.connect());
+    const databasePresent = await step("fixture_teardown_db_identity", async () => {
+      const control = await client.query(
+        "SELECT current_user AS principal,current_database() AS db");
+      if (control.rows.length !== 1 ||
+          control.rows[0].principal !== "valet" ||
+          control.rows[0].db !== "valet") {
+        throw new Error("A/B teardown control database/principal changed.");
+      }
+      const { rows } = await client.query(
+        `SELECT pg_get_userbyid(datdba) AS owner
+         FROM pg_database WHERE datname=$1`, [database]);
+      if (rows.length > 1 || (rows[0] && rows[0].owner !== "valet")) {
+        throw new Error("Owned fixture database identity cannot be confirmed.");
+      }
+      return rows.length === 1;
+    });
+    if (databasePresent) {
+      await step("fixture_teardown_drop_db", () =>
+        client.query(`DROP DATABASE "${database}" WITH (FORCE)`));
     }
-    if (rows.length === 1) {
-      await client.query(`DROP DATABASE "${database}" WITH (FORCE)`);
+    const rolePresent = await step("fixture_teardown_role_identity", async () => {
+      const role = await client.query(
+        "SELECT rolcanlogin,rolsuper FROM pg_roles WHERE rolname=$1", [runtimeRole]);
+      if (role.rows.length > 1 || role.rows[0]?.rolsuper === true ||
+          (role.rows[0] && role.rows[0].rolcanlogin !== true)) {
+        throw new Error("Owned fixture runtime role identity cannot be confirmed.");
+      }
+      return role.rows.length === 1;
+    });
+    if (rolePresent) {
+      await step("fixture_teardown_drop_role", () =>
+        client.query(`DROP ROLE "${runtimeRole}"`));
     }
-    const role = await client.query(
-      "SELECT rolcanlogin,rolsuper FROM pg_roles WHERE rolname=$1", [runtimeRole]);
-    if (role.rows.length > 1 || role.rows[0]?.rolsuper === true ||
-        (role.rows[0] && role.rows[0].rolcanlogin !== true)) {
-      throw new Error("Owned fixture runtime role identity cannot be confirmed.");
-    }
-    if (role.rows.length === 1) {
-      await client.query(`DROP ROLE "${runtimeRole}"`);
-    }
-  } finally { await client.end(); }
+  } catch (error) {
+    problem = error;
+  } finally {
+    try { await step("fixture_teardown_disconnect", () => client.end()); }
+    catch (error) { problem ??= error; }
+  }
+  if (problem) throw problem;
 }

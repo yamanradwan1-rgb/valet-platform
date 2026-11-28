@@ -185,7 +185,9 @@ async function oneFixture(identity, source, item) {
     const teardownStart = time();
     try {
       await stage("fixture_teardown", () =>
-        removeFixture(identity, name, runtimeRole), arm, index);
+        removeFixture(identity, name, runtimeRole, {
+          stage: (name, operation) => stage(name, operation, arm, index),
+        }), arm, index);
     } catch (error) {
       problem ??= error;
     }

@@ -1,4 +1,5 @@
 // Explicit allowlist: never format raw thrown errors, SQL, stdout, stderr or URLs.
+import { summarizePartialFixtureTimings } from "./issue463-w17-fixture-ab-plan.mjs";
 export const W17_AB_STAGES = Object.freeze([
   "source_preflight",
   "snapshot_archive",
@@ -18,6 +19,12 @@ export const W17_AB_STAGES = Object.freeze([
   "fixture_s04_proof_key",
   "fixture_provision",
   "fixture_teardown",
+  "fixture_teardown_connect",
+  "fixture_teardown_db_identity",
+  "fixture_teardown_drop_db",
+  "fixture_teardown_role_identity",
+  "fixture_teardown_drop_role",
+  "fixture_teardown_disconnect",
   "container_cleanup",
   "scratch_cleanup",
   "final_receipt",
@@ -73,6 +80,7 @@ export function abReceipt(error, cleanup, completed = []) {
       !["VERIFIED", "UNVERIFIED", "NOT_CREATED"].includes(cleanup?.scratch)) {
     throw new Error("Unsafe A/B diagnostic receipt arguments.");
   }
+  const partialTimings = summarizePartialFixtureTimings(completed);
   return {
     result: "FAIL",
     ...error.context,
@@ -84,5 +92,6 @@ export function abReceipt(error, cleanup, completed = []) {
       index: Number.isInteger(index) && index >= 1 && index <= 8 ? index : null,
       migrations: migrations === 155 || migrations === 157 ? migrations : null,
     })),
+    ...(partialTimings ? { partialTimings } : {}),
   };
 }

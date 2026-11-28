@@ -50,3 +50,26 @@ test("child exit, timeout, SQLSTATE and OS error codes are explicitly bounded", 
   assert.equal(abFailure(child, abContext("container_cleanup")), child);
   assert.ok(child instanceof AbStageFailure);
 });
+
+test("failure receipt includes partial numeric pairs but never a PASS verdict", () => {
+  const completed = Array.from({ length: 6 }, (_, i) => ({
+    index: i + 1, pair: Math.floor(i / 2) + 1,
+    arm: i % 2 ? "current157" : "baseline155",
+    migrations: i % 2 ? 157 : 155,
+    ms: { create: 10, migrate: 3000 + i, provision: 1200, teardown: 40 },
+    secret: "postgresql://secret:pass@host/db",
+  }));
+  const receipt = abReceipt(
+    abFailure({ code: "42501" },
+      abContext("fixture_teardown_drop_db", "baseline155", 7)),
+    { container: "VERIFIED", scratch: "VERIFIED" }, completed,
+  );
+  assert.equal(receipt.result, "FAIL");
+  assert.equal(receipt.stage, "fixture_teardown_drop_db");
+  assert.equal(receipt.code, "SQLSTATE_42501");
+  assert.equal(receipt.partialTimings.classification, "PARTIAL_NOT_PASS");
+  assert.equal(receipt.partialTimings.acceptanceEligible, false);
+  assert.equal(receipt.partialTimings.measuredPairs, 3);
+  assert.equal(receipt.partialTimings.completedPairTimings.length, 6);
+  assert.ok(!JSON.stringify(receipt).includes("postgresql://"));
+});

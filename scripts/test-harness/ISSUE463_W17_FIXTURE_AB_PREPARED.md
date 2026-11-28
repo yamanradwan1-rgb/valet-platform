@@ -311,3 +311,66 @@ verify exact command order, same environment, both arms, fail-closed
 short-circuit and the new diagnostic stage. No Docker/PG execution was used
 for this correction; another exclusive window and independently reviewed
 clean commit are required.
+
+## 2026-11-28 — third controlled attempt; bounded partial receipt correction
+
+One Prime-authorized execution on exact clean `2ca1f982f3a733dffe6a46c2dcc02d09e2e76aa8`
+exited **1**. Six fully successful alternating fixtures (three complete
+A/B pairs) finished official 155/157 migrations, checksum verification,
+S04+runtime provisioning, and teardown. The seventh fixture, baseline155,
+failed teardown with SQLSTATE `42501`; eighth never started. Exact failure:
+`stage=fixture_teardown arm=baseline155 index=7 code=SQLSTATE_42501`.
+Both owned container and transient scratch cleanup were independently
+VERIFIED, and the Docker/PG window was released. No final A/B statistics
+were emitted by this earlier runner. **No numeric timings from that attempt
+can be reconstructed or claimed**.
+
+This source-only follow-up introduces:
+
+- Separate fail-closed teardown stages for control connection, DB owner and
+  control-principal identity, `fixture_teardown_drop_db`, runtime role
+  identity, `fixture_teardown_drop_role`, and disconnection. Previous broad
+  `fixture_teardown` is retained for other nonclassified failures. The
+  original 42501 SQLSTATE survives cleanup; neither DROP is skipped silently.
+- A strict `PARTIAL_NOT_PASS` failure-only receipt holding all four
+  **numeric** phase timings for each fixture in **completed sequential A/B
+  pairs**. Exploratory per-arm medians and paired deltas are labeled
+  `acceptanceEligible=false`, with `expectedPairs=4`. An unpaired
+  successful fixture is explicitly excluded. No raw child logs, credentials,
+  SQL, comments or private payload ever appear in the receipt.
+- A separate source-only analyzer for future nested `auto_explain` JSON
+  that retains only numeric rows, loops, time and shared/temp buffers plus
+  enumerated node types; always reports provenance unverified and Gate B
+  acceptance false. Its one-first-call versus 36-warm-pair helper does not
+  falsely treat a single fresh call as a meaningful p95 tail measurement.
+
+**Exact evidence for the teardown hypothesis:** earlier W9 disposable
+PostgreSQL proof file `issue463-w9-concurrent-evidence/w9-46f6d572c016-db-lanes.json`
+records `error: permission denied to terminate process`. PostgreSQL 17's
+official [DROP DATABASE reference](https://www.postgresql.org/docs/17/sql-dropdatabase.html)
+documents that `WITH (FORCE)` can terminate only connections for which the
+caller has `pg_terminate_backend` permission; it fails if other connections
+remain. This is a **plausible existing teardown failure class**, not proof
+that index7 failed specifically at database DROP, nor proof of Issue463
+feature-specific cost. The new substage is needed for that attribution.
+
+**Proposed minimal safe remediation (not implemented without actual stage
+evidence):** retain independent owner-created DB name, `valet` principal,
+owner and role identity guards; close all known harness-owned client pools
+before removal. If a subsequent owned disposable run shows
+`fixture_teardown_drop_db=42501`, inspect only bounded
+`pg_stat_activity` role/backend-type counts for the exact owned DB. One may
+retry a plain non-FORCE DROP after bounded waits for verified own client
+sessions to exit, or selectively terminate **only** attested harness-owned
+sessions when existing PostgreSQL privileges permit. Unknown, privileged or
+unidentifiable backends MUST fail closed. No `pg_signal_backend` grant,
+superuser escalation, extra role membership, broad cancellation, silent
+FORCE retry, or removal of another database is authorized. If the substage
+instead identifies `fixture_teardown_drop_role`, investigate exact role
+membership and owned object dependencies separately; do not misdiagnose it
+as a connection-termination issue.
+
+Source-only fixture diagnostics, partial timing contract and nested analysis
+unit tests passed; **no new DB/Docker tests have been executed**. The
+next actual execution requires Prime's separate exclusive window and a
+reviewed clean runner commit.

@@ -146,3 +146,40 @@ export function summarizeFixtureTimings(rows) {
     pairedSetupDeltaMedianMs: round(median(paired.map((row) => row.setupDeltaMs))),
   };
 }
+
+// An unsuccessful A/B must never turn a subset into an acceptance verdict.
+// Preserve only numeric timings from *fully successful* sequential A/B pairs;
+// do not expose a partially torn-down fixture's measurements as completed.
+export function summarizePartialFixtureTimings(rows) {
+  if (!Array.isArray(rows) || rows.length > 8) {
+    throw new Error("Invalid partial A/B measurement inventory.");
+  }
+  // No complete A/B pair exists; keep the legacy sanitized completed counter.
+  if (rows.length < 2) return null;
+  const verified = rows.map((row, i) => {
+    const index = i + 1;
+    const arm = index % 2 ? "baseline155" : "current157";
+    if (row?.index !== index || row?.pair !== Math.ceil(index / 2) ||
+        row?.arm !== arm || row?.migrations !== (index % 2 ? 155 : 157) ||
+        phases.some((phase) => !Number.isFinite(row.ms?.[phase]) ||
+          row.ms[phase] < 0 || row.ms[phase] > 1_000_000)) {
+      throw new Error("Unverified partial A/B phase measurement.");
+    }
+    return {
+      index, pair: row.pair, arm, migrations: row.migrations,
+      ms: Object.fromEntries(phases.map((phase) => [phase, row.ms[phase]])),
+    };
+  });
+  const paired = verified.slice(0, Math.floor(verified.length / 2) * 2);
+  if (!paired.length) return null;
+  return {
+    classification: "PARTIAL_NOT_PASS",
+    acceptanceEligible: false,
+    measuredPairs: paired.length / 2,
+    expectedPairs: 4,
+    completedPairTimings: paired,
+    // Statistics are exploratory and cannot represent a completed A/B run.
+    exploratorySummary: summarizeFixtureTimings(paired),
+    unpairedSuccessfulFixtureExcluded: verified.length - paired.length,
+  };
+}
