@@ -79,6 +79,11 @@ function expectSafe(result: Result, code: string, status: number): void {
   expect(result.raw).not.toContain("\ufffd");
 }
 
+function expectNoStore(headers: Headers): void {
+  expect(headers.get("cache-control")).toBe("no-store");
+  expect(headers.get("pragma")).toBe("no-cache");
+}
+
 function cookieFrom(response: Response, name: string): string {
   const value = response.headers.getSetCookie()
     .map((header) => header.split(";", 1)[0] ?? "")
@@ -97,6 +102,7 @@ async function browserCookie(apiOrigin: string, token: string, origin: string): 
     method: "POST", headers: mutation, body: "{}", signal: AbortSignal.timeout(10_000),
   });
   expect(enrolled.status).toBe(204);
+  expectNoStore(enrolled.headers);
   const browser = cookieFrom(enrolled, GUEST_BROWSER_COOKIE);
   const enrollment = cookieFrom(enrolled, GUEST_ENROLLMENT_COOKIE);
   expect(browser).toMatch(/^__Host-vaylet_guest_browser=vgb1\.[A-Za-z0-9_-]{43}$/);
@@ -109,6 +115,7 @@ async function browserCookie(apiOrigin: string, token: string, origin: string): 
     signal: AbortSignal.timeout(10_000),
   });
   expect(exchanged.status).toBe(204);
+  expectNoStore(exchanged.headers);
   return browser;
 }
 
@@ -142,6 +149,7 @@ export async function verifyIssue463MountedTransportBoundaries(
     signal: AbortSignal.timeout(10_000),
   });
   expect(browserRead.status).toBe(200);
+  expectNoStore(browserRead.headers);
   expect(await browserRead.json()).toMatchObject({ valetSessionId: browserVisit.id });
   const browserHeaders = ["Content-Type", "application/json", "Cookie", browser];
   const before = await ratingCounts(target, fixture.organizationId);
@@ -157,16 +165,13 @@ export async function verifyIssue463MountedTransportBoundaries(
     "Content-Type", "text/plain", "Authorization", "Bearer " + bearerVisit.token,
   ]), "REQUEST_INVALID", 400);
 
-  // One bounded >100 KiB body exercises the mounted parser and safe error adapter.
+  // Nest/Express default 100 KiB parser fails before the route runner. Its
+  // non-SyntaxError rejection currently maps to INTERNAL_ERROR in our global
+  // exception filter; assert that exact behavior until an approved API change.
   const oversized = encode({ ...scoped, comment: sentinel + "a".repeat(105_000) });
   expect(oversized.length).toBeGreaterThan(102_400);
   const oversizeResponse = await rawRating(apiOrigin, oversized, bearer);
-  expect([400, 413, 500]).toContain(oversizeResponse.status);
-  expect(["REQUEST_INVALID", "INTERNAL_ERROR"]).toContain(oversizeResponse.body.code);
-  expect(oversizeResponse.headers.get("cache-control")).toBe("no-store");
-  expect(oversizeResponse.headers.get("pragma")).toBe("no-cache");
-  expect(oversizeResponse.raw).not.toContain(sentinel);
-  expect(Array.from(oversizeResponse.headers.values()).join(" ")).not.toContain(sentinel);
+  expectSafe(oversizeResponse, "INTERNAL_ERROR", 500);
 
   // Explicit Host makes these real duplicate wire headers; proxy would normalize them.
   expectSafe(await rawRating(apiOrigin, encode(scoped), [
