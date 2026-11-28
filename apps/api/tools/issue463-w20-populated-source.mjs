@@ -74,6 +74,13 @@ export function committedUpgradeManifest(root) {
 }
 
 export function attestLegacyBinaryBaseline(root, manifest) {
+  for (const path of ["pnpm-lock.yaml", "pnpm-workspace.yaml",
+    "apps/api/package.json", "packages/contracts/package.json"]) {
+    assert.equal(git(root, ["rev-parse", legacyBinaryCommit + ":" + path])
+      .toString("utf8").trim(),
+    git(root, ["rev-parse", "HEAD:" + path]).toString("utf8").trim(),
+    "baseline pinned dependency manifest differs: " + path);
+  }
   const baseline = git(root, ["ls-tree", "-r", "--name-only", "-z",
     legacyBinaryCommit, "--", "packages/database/prisma/migrations"])
     .toString("utf8").split("\0").filter(Boolean);
@@ -105,6 +112,19 @@ export function attestLegacyBinaryBaseline(root, manifest) {
     ":packages/contracts/src/guest-rating.ts"]).toString("utf8");
   assert.match(contract, /\.object\(\{ rating: guestRatingValueSchema \}\)\s*\.strict\(\)/u,
     "old client API strict schema rejects new scoped fields");
+  const newContract = git(root, ["show",
+    "HEAD:packages/contracts/src/guest-rating.ts"]).toString("utf8");
+  assert.match(newContract, /guestRatingScopedFeedbackRequestSchema/u);
+  assert.match(newContract, /expectedValetSessionId:\s*z\.string\(\)\.uuid\(\)/u);
+  assert.match(newContract, /comment:\s*z\.union\(/u);
+  assert.match(newContract, /guestRatingSubmissionUnionSchema/u,
+    "new HTTP payload uses the integrated scoped client contract");
+  const main = git(root, ["show", legacyBinaryCommit +
+    ":apps/api/src/main.ts"]).toString("utf8");
+  assert.match(main, /ISSUE300_R2_LOCAL_API_ONLY === "1"/u,
+    "pinned old Nest bootstrap requires explicit loopback-only control");
+  assert.match(main, /app\.listen\(port, "127\.0\.0\.1"\)/u,
+    "pinned old Nest bootstrap supports loopback-only binding");
   return legacyBinaryCommit;
 }
 

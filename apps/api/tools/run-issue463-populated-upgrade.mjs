@@ -1,15 +1,9 @@
 import console from "node:console";
-import { setTimeout, clearTimeout } from "node:timers";
-/**
- * W20 DB-01 official populated migration proof.
- * In a clean pinned worktree, after Prime authorizes its own DB window:
- *   ISSUE463_W20_EXPECTED_CANDIDATE=<exact SHA>
- *   node apps/api/tools/run-issue463-populated-upgrade.mjs --check
- *   ISSUE463_W20_BOOTSTRAP=I_OWN_DISPOSABLE_463_UPGRADE
- *   node apps/api/tools/run-issue463-populated-upgrade.mjs --execute
- * Do not supply database URLs, Docker endpoints or credentials.
- */
-import { spawn, execFileSync } from "node:child_process";
+/** W20: --check source only; --execute or --execute-mixed after Prime DB approval.
+ * Exact HEAD via ISSUE463_W20_EXPECTED_CANDIDATE; executable opt-in via
+ * ISSUE463_W20_BOOTSTRAP=I_OWN_DISPOSABLE_463_UPGRADE.
+ * Never provide external database/Docker URLs or credentials. */
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   existsSync, mkdtempSync, rmSync,
@@ -30,7 +24,8 @@ import { assertMigrationTarget } from "./issue463-browser-proof-migration.mjs";
 import {
   attestLegacyBinaryBaseline, committedUpgradeManifest, stageCommittedUpgrade,
 } from "./issue463-w20-populated-source.mjs";
-
+import { startOldBinaryProof } from "./issue463-w20-old-proof.mjs";
+import { runW20Process } from "./issue463-w20-process.mjs";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const cli = join(root, "packages/database/node_modules/prisma/build/index.js");
 const config = join(root,
@@ -49,13 +44,11 @@ const incomingSecrets = [
   "RATING_FEEDBACK_ATTESTED_SYSTEM_IDENTIFIER",
 ];
 const forbiddenDocker = ["DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG"];
-
 function git(args) {
   return execFileSync("git", args, {
     cwd: root, windowsHide: true, encoding: "utf8", timeout: 10000,
   }).trim();
 }
-
 function exactSource() {
   const expected = process.env.ISSUE463_W20_EXPECTED_CANDIDATE;
   if (!/^[a-f0-9]{40}$/u.test(expected ?? "") ||
@@ -93,54 +86,8 @@ function cleanupStage(path, owner) {
   }
 }
 
-async function runProcess(label, argv, env, state, timeoutMs) {
-  if (state.interrupted) throw Error("Issue463 W20 interrupted before " + label);
-  const started = Date.now();
-  return new Promise((done, fail) => {
-    const child = spawn(argv[0], argv.slice(1), {
-      cwd: join(root, "packages/database"), env, windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    state.child = child;
-    let stdout = "";
-    const collect = (buffer) => {
-      stdout = (stdout + buffer.toString("utf8")).slice(-4000);
-    };
-    child.stdout?.on("data", collect);
-    // Do not echo Prisma errors: a provider may include the connection URL.
-    child.stderr?.on("data", () => {});
-    let settled = false;
-    const stop = () => {
-      if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
-      if (process.platform === "win32") {
-        try {
-          execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-            timeout: 5000, stdio: "ignore", windowsHide: true,
-          });
-        } catch { /* close event still determines success */ }
-      } else child.kill("SIGTERM");
-    };
-    state.stopChild = stop;
-    const deadline = setTimeout(() => {
-      state.interrupted = true;
-      stop();
-    }, timeoutMs);
-    const finish = (error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(deadline);
-      state.child = null;
-      state.stopChild = null;
-      if (error) fail(error);
-      else done({ stdout, durationMs: Date.now() - started });
-    };
-    child.once("error", () => finish(
-      Error("Issue463 W20 failed to launch " + label)));
-    child.once("close", (code) => finish(
-      code === 0 && !state.interrupted ? null :
-        Error("Issue463 W20 " + label + " failed with exit " + code)));
-  });
-}
+const runProcess = (label, argv, env, state, timeoutMs, diagnose = false) =>
+  runW20Process(root, label, argv, env, state, timeoutMs, diagnose);
 
 async function officialDeploy(env, state) {
   return runProcess("official Prisma migrate deploy",
@@ -148,14 +95,20 @@ async function officialDeploy(env, state) {
     env, state, 600000);
 }
 
-async function officialRuntimeProvision(env, state) {
-  const result = await runProcess("official runtime role provision",
+async function officialRuntimeProvision(env, state, stage) {
+  const result = await runProcess("official runtime role provision at " + stage,
     [process.execPath, "scripts/provision-runtime-role.mjs"],
-    env, state, 180000);
+    env, state, 180000, true);
   if (!result.stdout.includes("VAYLET runtime database role provisioned.")) {
     throw Error("Issue463 W20 official runtime provision receipt missing.");
   }
   return result.durationMs;
+}
+
+async function officialS04Key(env, state, stage) {
+  await runProcess("official S04 proof key at " + stage,
+    [process.execPath, "scripts/provision-s04-proof-key.mjs"],
+    env, state, 120000, true);
 }
 
 async function assertPhase(phase, env, state) {
@@ -170,7 +123,7 @@ async function assertPhase(phase, env, state) {
   return result.durationMs;
 }
 
-async function execute(candidate, manifest) {
+async function execute(candidate, manifest, mixed) {
   rejectExternalTargets();
   if (!existsSync(cli) || !existsSync(config) || !existsSync(helper)) {
     throw Error("Issue463 W20 pinned Prisma or proof scripts are missing.");
@@ -186,13 +139,18 @@ async function execute(candidate, manifest) {
   const owner = randomBytes(16).toString("hex");
   const passwords = newP7Passwords();
   const state = { interrupted: false, child: null, stopChild: null };
-  const onSignal = () => { state.interrupted = true; state.stopChild?.(); };
+  const onSignal = () => {
+    state.interrupted = true;
+    state.stopChild?.();
+    state.stopOldApi?.();
+  };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
   let allocation;
   let temporary;
   let problem;
   let result;
+  let mixedProof;
   try {
     temporary = stageDir(owner);
     stageCommittedUpgrade(root, temporary, manifest);
@@ -211,12 +169,23 @@ async function execute(candidate, manifest) {
     const fresh = await assertMigrationTarget(root, env, false);
     if (fresh !== 157) throw Error("Issue463 W20 source inventory changed.");
     const first = await officialDeploy(env, state);
-    const beforeProvision = await officialRuntimeProvision(env, state);
+    await officialS04Key(env, state, 155);
+    const beforeProvision = await officialRuntimeProvision(env, state, 155);
     const beforeMs = await assertPhase("before", env, state);
+    let oldBefore;
+    if (mixed) {
+      await runProcess("official Staff Auth writer provisioning at 155", [
+        process.execPath, "scripts/provision-staff-auth-writer-role.mjs",
+      ], env, state, 180000, true);
+      mixedProof = await startOldBinaryProof(root, env, owner, manifest, state);
+      oldBefore = await mixedProof.verify("before");
+    }
     stageCommittedUpgrade(root, temporary, manifest, true);
     const second = await officialDeploy(env, state);
-    const afterProvision = await officialRuntimeProvision(env, state);
+    await officialS04Key(env, state, 157);
+    const afterProvision = await officialRuntimeProvision(env, state, 157);
     const afterMs = await assertPhase("after", env, state);
+    const oldAfter = mixed ? await mixedProof.verify("after") : undefined;
     result = {
       result: "PASS", candidate,
       historicalManifestSha256: manifest.historicalManifestHash,
@@ -224,6 +193,9 @@ async function execute(candidate, manifest) {
       image: P7_IMAGE, container: target.id, systemId: database.systemId,
       beforeMigrations: 155, afterMigrations: 157,
       engine: "Prisma migrate deploy (twice)",
+      oldApiMixedVersion: mixed ? { oldBefore, oldAfter,
+        sameProcessPid: mixedProof.pid,
+        oldSourceCommit: mixedProof.oldSourceCommit } : undefined,
       runtime: "issue463_p7_runtime", runtimeProvisionedBothStages: true,
       durationMs: { migrate155: first.durationMs,
         provision155: beforeProvision, before: beforeMs,
@@ -236,14 +208,17 @@ async function execute(candidate, manifest) {
       "Issue463 W20 populated migration proof did not pass.";
   } finally {
     try {
-      if (allocation?.id) removeOwnedContainer(allocation, owner);
+      if (mixedProof) await mixedProof.close();
     } catch {
-      problem = "Issue463 W20 exact owned database cleanup not verified.";
+      problem = "Issue463 W20 exact old API/worktree cleanup not verified.";
     } finally {
       try {
-        if (temporary) cleanupStage(temporary, owner);
+        if (allocation?.id) removeOwnedContainer(allocation, owner);
       } catch {
-        problem = "Issue463 W20 exact staging cleanup not verified.";
+        problem = "Issue463 W20 exact owned database cleanup not verified.";
+      } finally {
+        try { if (temporary) cleanupStage(temporary, owner); }
+        catch { problem = "Issue463 W20 exact staging cleanup not verified."; }
       }
     }
     process.off("SIGINT", onSignal);
@@ -256,8 +231,9 @@ async function execute(candidate, manifest) {
 
 async function main() {
   const option = process.argv[2];
-  if (process.argv.length !== 3 || !["--check", "--execute"].includes(option))
-    throw Error("Issue463 W20 use --check or --execute.");
+  if (process.argv.length !== 3 ||
+    !["--check", "--execute", "--execute-mixed"].includes(option))
+    throw Error("Issue463 W20 use --check, --execute or --execute-mixed.");
   const candidate = exactSource();
   const manifest = committedUpgradeManifest(root);
   const baseline = attestLegacyBinaryBaseline(root, manifest);
@@ -274,7 +250,7 @@ async function main() {
       historicalManifestSha256: manifest.historicalManifestHash,
       sourceManifestSha256: manifest.manifestHash,
       staging: "verified and removed", databaseExecuted: false }));
-  } else await execute(candidate, manifest);
+  } else await execute(candidate, manifest, option === "--execute-mixed");
 }
 
 main().catch((error) => {
