@@ -26,7 +26,7 @@ import {
 } from "./issue463-browser-proof-bootstrap.mjs";
 import { assertMigrationTarget } from "./issue463-browser-proof-migration.mjs";
 import {
-  committedUpgradeManifest, stageCommittedUpgrade,
+  attestLegacyBinaryBaseline, committedUpgradeManifest, stageCommittedUpgrade,
 } from "./issue463-w20-populated-source.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -146,12 +146,22 @@ async function officialDeploy(env, state) {
     env, state, 600000);
 }
 
+async function officialRuntimeProvision(env, state) {
+  const result = await runProcess("official runtime role provision",
+    [process.execPath, "scripts/provision-runtime-role.mjs"],
+    env, state, 180000);
+  if (!result.stdout.includes("VAYLET runtime database role provisioned.")) {
+    throw Error("Issue463 W20 official runtime provision receipt missing.");
+  }
+  return result.durationMs;
+}
+
 async function assertPhase(phase, env, state) {
   const result = await runProcess("historical upgrade " + phase,
     [process.execPath, helper, "--" + phase], env, state, 120000);
   const expectation = phase === "before" ?
-    /"result":"PASS","assertions":7,"state":"155_POPULATED","expectedMigrations":155/u :
-    /"result":"PASS","assertions":8,"state":"157_UPGRADED","expectedMigrations":157/u;
+    /"result":"PASS","assertions":15,"state":"155_POPULATED","expectedMigrations":155,"runtime":"issue463_p7_runtime"/u :
+    /"result":"PASS","assertions":19,"state":"157_UPGRADED","expectedMigrations":157,"runtime":"issue463_p7_runtime"/u;
   if (!expectation.test(result.stdout)) {
     throw Error("Issue463 W20 historical " + phase + " receipt missing.");
   }
@@ -199,9 +209,11 @@ async function execute(candidate, manifest) {
     const fresh = await assertMigrationTarget(root, env, false);
     if (fresh !== 157) throw Error("Issue463 W20 source inventory changed.");
     const first = await officialDeploy(env, state);
+    const beforeProvision = await officialRuntimeProvision(env, state);
     const beforeMs = await assertPhase("before", env, state);
     stageCommittedUpgrade(root, temporary, manifest, true);
     const second = await officialDeploy(env, state);
+    const afterProvision = await officialRuntimeProvision(env, state);
     const afterMs = await assertPhase("after", env, state);
     result = {
       result: "PASS", candidate,
@@ -210,8 +222,11 @@ async function execute(candidate, manifest) {
       image: P7_IMAGE, container: target.id, systemId: database.systemId,
       beforeMigrations: 155, afterMigrations: 157,
       engine: "Prisma migrate deploy (twice)",
-      durationMs: { migrate155: first.durationMs, before: beforeMs,
-        migrate157: second.durationMs, after: afterMs },
+      runtime: "issue463_p7_runtime", runtimeProvisionedBothStages: true,
+      durationMs: { migrate155: first.durationMs,
+        provision155: beforeProvision, before: beforeMs,
+        migrate157: second.durationMs, provision157: afterProvision,
+        after: afterMs },
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
@@ -243,6 +258,7 @@ async function main() {
     throw Error("Issue463 W20 use --check or --execute.");
   const candidate = exactSource();
   const manifest = committedUpgradeManifest(root);
+  const baseline = attestLegacyBinaryBaseline(root, manifest);
   if (option === "--check") {
     const owner = randomBytes(16).toString("hex");
     const temporary = stageDir(owner);
@@ -252,6 +268,7 @@ async function main() {
     } finally { cleanupStage(temporary, owner); }
     console.log(JSON.stringify({ result: "PASS", candidate,
       historical: 155, upgraded: 157,
+      oldBinarySource: baseline,
       historicalManifestSha256: manifest.historicalManifestHash,
       sourceManifestSha256: manifest.manifestHash,
       staging: "verified and removed", databaseExecuted: false }));

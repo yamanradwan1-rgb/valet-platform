@@ -6,8 +6,9 @@ import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  assertStagedUpgrade, committedBlob, committedUpgradeManifest,
-  stageCommittedUpgrade, upgradeMigrations,
+  assertStagedUpgrade, attestLegacyBinaryBaseline, committedBlob,
+  committedUpgradeManifest, legacyBinaryCommit, stageCommittedUpgrade,
+  upgradeMigrations,
 } from "./issue463-w20-populated-source.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -49,4 +50,9 @@ test("W20 refuses arbitrary worktree files as committed migration sources", () =
   assert.throws(() => committedBlob(root, "../../secret"), /unexpected/);
   assert.throws(() => committedBlob(root, "packages/database/prisma/../../foo"),
     /unexpected/);
+});
+
+test("W20 pins feasible exact 155 old API binary with strict 2arg contract", () => {
+  const manifest = committedUpgradeManifest(root);
+  assert.equal(attestLegacyBinaryBaseline(root, manifest), legacyBinaryCommit);
 });

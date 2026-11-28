@@ -13,6 +13,7 @@ export const upgradeMigrations = Object.freeze([
   "20261127000100_issue463_guest_rating_comments_p2",
   "20261127000200_issue463_management_feedback_reader_p5",
 ]);
+export const legacyBinaryCommit = "b02cad5eca2011e6be415b6f078206e3615998c3";
 
 function git(root, args, options = {}) {
   return execFileSync("git", args, {
@@ -69,6 +70,41 @@ export function committedUpgradeManifest(root) {
     historicalManifestHash,
     history: sorted.slice(0, 155),
   });
+}
+
+export function attestLegacyBinaryBaseline(root, manifest) {
+  const baseline = git(root, ["ls-tree", "-r", "--name-only", "-z",
+    legacyBinaryCommit, "--", "packages/database/prisma/migrations"])
+    .toString("utf8").split("\0").filter(Boolean);
+  assert.deepEqual(baseline, [
+    ...manifest.history.map((name) => prefix + name + "/migration.sql"),
+    prefix + "migration_lock.toml",
+  ].sort(), "baseline old binary owns identical historical 155 inventory");
+  const changed = git(root, ["diff", "--name-only", "-z",
+    legacyBinaryCommit, "HEAD", "--", "packages/database/prisma/migrations"])
+    .toString("utf8").split("\0").filter(Boolean);
+  assert.deepEqual(changed, upgradeMigrations.map(
+    (name) => prefix + name + "/migration.sql"),
+  "baseline and new binary differ ONLY by P2/P5 migrations");
+  const apiFile = "apps/api/src/modules/guest-access/guest-rating-command.ts";
+  const oldCommand = git(root, ["show", legacyBinaryCommit + ":" + apiFile])
+    .toString("utf8");
+  assert.match(oldCommand, /guest_rating_submit\(\$1, \$2\)/u,
+    "old API SQL binary calls bearer 2arg");
+  assert.match(oldCommand, /guest_browser_rating_submit\(\$1, \$2\)/u,
+    "old API SQL binary calls browser 2arg");
+  assert.doesNotMatch(oldCommand, /scoped\?: ScopedFeedback/u,
+    "old binary has no scoped 4arg path");
+  const controller = git(root, ["show", legacyBinaryCommit +
+    ":apps/api/src/modules/guest-access/guest-rating.controller.ts"])
+    .toString("utf8");
+  assert.match(controller, /guestRatingSubmissionRequestSchema\.safeParse\(body\)/u,
+    "old binary selects strict legacy request schema");
+  const contract = git(root, ["show", legacyBinaryCommit +
+    ":packages/contracts/src/guest-rating.ts"]).toString("utf8");
+  assert.match(contract, /\.object\(\{ rating: guestRatingValueSchema \}\)\s*\.strict\(\)/u,
+    "old client API strict schema rejects new scoped fields");
+  return legacyBinaryCommit;
 }
 
 function writeExact(path, bytes) {

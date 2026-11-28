@@ -48,6 +48,15 @@ if (url.protocol !== "postgresql:" || url.hostname !== "127.0.0.1" ||
     url.username !== "issue463_p7_migrator" || !url.password ||
     url.search || url.hash)
   throw Error("Issue463 populated upgrade refuses external migrator URL.");
+const runtimeUrl = new URL(env.DATABASE_URL);
+if (runtimeUrl.protocol !== "postgresql:" ||
+    runtimeUrl.hostname !== url.hostname || runtimeUrl.port !== url.port ||
+    runtimeUrl.pathname !== url.pathname ||
+    runtimeUrl.username !== "issue463_p7_runtime" ||
+    !runtimeUrl.password || runtimeUrl.password === url.password ||
+    runtimeUrl.search || runtimeUrl.hash) {
+  throw Error("Issue463 populated upgrade requires separate actual R credentials.");
+}
 
 const manifest = committedUpgradeManifest(root);
 const expected = mode === "--before" ? manifest.history : manifest.migrations;
@@ -65,6 +74,84 @@ function eq(actual, wanted, label) {
   assertions++;
 }
 const client = new pg.Client({ connectionString: env.MIGRATION_DATABASE_URL });
+const runtime = new pg.Client({ connectionString: env.DATABASE_URL });
+
+async function expectDenied(sql, params, code, label) {
+  let rejected;
+  try {
+    await runtime.query(sql, params);
+  } catch (error) {
+    rejected = error.code;
+  }
+  eq(rejected, code, label);
+}
+
+async function assertRuntime() {
+  await runtime.connect();
+  await runtime.query("SET statement_timeout='10s'");
+  const identity = (await runtime.query(
+    "SELECT current_user usr,session_user login,current_database() db")).rows[0];
+  eq([identity.usr,identity.login,identity.db],
+    ["issue463_p7_runtime","issue463_p7_runtime",database],
+    "actual independent R login");
+  const flags = (await runtime.query(
+    "SELECT rolcanlogin,rolinherit,rolsuper,rolcreatedb,rolcreaterole,rolbypassrls " +
+    "FROM pg_roles WHERE rolname=current_user")).rows[0];
+  eq(Object.values(flags), [true,false,false,false,false,false],
+    "R stays LOGIN NOINHERIT without DDL or bypass authority");
+
+  const rawTables = mode === "--before" ?
+    ["public.guest_ratings"] :
+    ["public.guest_ratings","public.guest_rating_comments"];
+  for (const table of rawTables) {
+    const raw = (await runtime.query(
+      "SELECT has_table_privilege($1,'SELECT') AS s," +
+      "has_table_privilege($1,'INSERT') AS i," +
+      "has_table_privilege($1,'UPDATE') AS u," +
+      "has_table_privilege($1,'DELETE') AS d," +
+      "has_table_privilege($1,'TRUNCATE') AS t", [table])).rows[0];
+    eq(Object.values(raw), [false,false,false,false,false],
+      "R has no raw table DML privilege on " + table);
+    const columns = (await runtime.query(
+      "SELECT has_any_column_privilege($1,'SELECT') AS s," +
+      "has_any_column_privilege($1,'INSERT') AS i," +
+      "has_any_column_privilege($1,'UPDATE') AS u",
+      [table])).rows[0];
+    eq(Object.values(columns), [false,false,false],
+      "R has no raw per-column privileges on " + table);
+    await expectDenied("SELECT * FROM " + table + " LIMIT 1", [],
+      "42501", "R real raw SELECT denied on " + table);
+  }
+  const grant = (await runtime.query(
+    "SELECT has_function_privilege(" +
+    "'public.guest_rating_submit(text,integer)','EXECUTE') AS permitted"
+  )).rows[0].permitted;
+  eq(grant, true, "official provisioning retained only approved old ABI");
+  const newWriter = (await runtime.query(
+    "SELECT to_regprocedure('public.guest_rating_submit(text,integer,text,uuid)') " +
+    "AS found")).rows[0].found;
+  if (mode === "--before") {
+    eq(newWriter, null, "historical 155 has no new 4-arg writer");
+  } else {
+    const denied = (await runtime.query(
+      "SELECT has_function_privilege(" +
+      "'public.guest_rating_submit(text,integer,text,uuid)','EXECUTE') " +
+      "AS permitted")).rows[0].permitted;
+    eq([Boolean(newWriter),denied], [true,false],
+      "157 new writer exists but is dormant for R");
+  }
+  const replay = (await runtime.query(
+    "SELECT result_code, rated_at FROM public.guest_rating_submit(" +
+    "$1::text,$2::integer)", [token,4])).rows[0];
+  eq([replay.result_code,replay.rated_at.toISOString()], ["OK",stamp],
+    "actual R authorized 2-arg exact idempotent replay");
+  await expectDenied(
+    "SELECT result_code FROM public.guest_rating_submit(" +
+    "$1::text,$2::integer,$3::text,$4::uuid)",
+    [token,4,"dormant attempt",visit],
+    mode === "--before" ? "42883" : "42501",
+    "new client 4-arg unavailable via actual R");
+}
 try {
   await client.connect();
   await client.query("SET statement_timeout='10s'");
@@ -143,18 +230,15 @@ try {
   eq([historical?.organization_id,historical?.location_id,
     historical?.valet_session_id,historical?.rating,historical?.rated_at?.toISOString()],
   [org,loc,visit,4,stamp], "existing rating and rated_at retained byte-exact");
-  const legacy = (await client.query(
-    "SELECT result_code, rated_at FROM public.guest_rating_submit($1::text,$2::integer)",
-    [token,4])).rows[0];
-  eq([legacy.result_code,legacy.rated_at.toISOString()], ["OK",stamp],
-    "original 2-arg writer returns unchanged historical timestamp");
+  await assertRuntime();
   console.log(JSON.stringify({ result:"PASS", assertions,
     state:mode === "--before" ? "155_POPULATED" : "157_UPGRADED",
-    expectedMigrations:expected.length }));
+    expectedMigrations:expected.length, runtime:"issue463_p7_runtime" }));
 } catch (error) {
   console.error(JSON.stringify({ result:"FAIL", assertions,
     code:error.code ?? null, message:"Issue463 populated upgrade proof failed" }));
   process.exitCode = 1;
 } finally {
+  await runtime.end().catch(() => {});
   await client.end().catch(() => {});
 }
