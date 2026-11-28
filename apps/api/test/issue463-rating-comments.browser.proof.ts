@@ -260,7 +260,11 @@ describe.runIf(enabled)("Issue463 owned production browser proof", () => {
                     await expect.poll(() => disclosures.first().getAttribute("aria-expanded")).toBe("false");
                   }
                 }
-                await page.setViewportSize({width:803,height:1200});
+                // Keep the canonical 803px CSS width; the expanded section
+                // extends below a 1200px viewport after opening a comment.
+                // The capture helper rejects off-viewport regions rather
+                // than silently producing blank/clipped image evidence.
+                await page.setViewportSize({width:803,height:2200});
                 await evidence.capture(page,"dashboard-en-light-viewport-803");
                 const narrowDisclosures = feedback.locator('button[aria-expanded][aria-controls]');
                 await expect.poll(() => narrowDisclosures.count()).toBe(2);

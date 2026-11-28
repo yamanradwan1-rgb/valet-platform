@@ -37,19 +37,43 @@ interface CaptureRegion {
 }
 declare const window: { scrollTo(x: number, y: number): void };
 
+/** Numeric geometry only: never record rendered text, URLs, tokens or comments. */
+function captureGeometry(
+  name: string,
+  context: CaptureContext,
+  bounds: Rect | null,
+  image?: { width?: number | undefined; height?: number | undefined },
+): string {
+  const safe = (value: number | undefined) =>
+    typeof value === "number" && Number.isFinite(value)
+      ? Math.round(value * 100) / 100 : null;
+  return JSON.stringify({
+    capture: name,
+    viewport: { width: safe(context.viewport.width), height: safe(context.viewport.height) },
+    scroll: { x: safe(context.scroll.x), y: safe(context.scroll.y) },
+    bounds: bounds ? {
+      x: safe(bounds.x), y: safe(bounds.y),
+      width: safe(bounds.width), height: safe(bounds.height),
+    } : null,
+    ...(image ? { image: { width: safe(image.width), height: safe(image.height) } } : {}),
+  });
+}
+
 async function captureDocumentRegion(
-  page: ScreenshotPage, region: ScreenshotLocator, context: CaptureContext,
+  page: ScreenshotPage, region: ScreenshotLocator, context: CaptureContext, name: string,
 ): Promise<{ bytes: Buffer; geometry: CaptureRegion }> {
   const bounds = await region.boundingBox();
   if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
-    throw Error("Issue463 visual region has no positive rendered bounds.");
+    throw Error("Issue463 visual region has no positive bounds: " +
+      captureGeometry(name, context, bounds));
   }
   // Never accept a section partly outside the rendered viewport. In particular
   // a 763x743 panel in a 803x600 viewport previously yielded blank pixels.
   if (bounds.x < -0.01 || bounds.y < -0.01 ||
       bounds.x + bounds.width > context.viewport.width + 0.01 ||
       bounds.y + bounds.height > context.viewport.height + 0.01) {
-    throw Error("Issue463 section cannot fit in the screenshot viewport.");
+    throw Error("Issue463 section cannot fit in the screenshot viewport: " +
+      captureGeometry(name, context, bounds));
   }
   const documentRect: Rect = {
     x: bounds.x + context.scroll.x, y: bounds.y + context.scroll.y,
@@ -67,7 +91,8 @@ async function captureDocumentRegion(
   const metadata = await image.metadata();
   if (left < 0 || top < 0 || !metadata.width || !metadata.height ||
       right > metadata.width || bottom > metadata.height) {
-    throw Error("Issue463 measured document region exceeds real captured pixels.");
+    throw Error("Issue463 measured document region exceeds captured pixels: " +
+      captureGeometry(name, context, bounds, metadata));
   }
   const bytes = await image.extract(clipPixels).png().toBuffer();
   return {
@@ -107,7 +132,7 @@ export async function createIssue463BrowserEvidence(target: Target) {
       }
       const context = await settledIssue463CaptureContext(page);
       const snapshot = region
-        ? await captureDocumentRegion(page, region, context)
+        ? await captureDocumentRegion(page, region, context, name)
         : { bytes: await page.screenshot({ animations: "disabled", fullPage: true }) };
       const filename = name + ".png";
       await writeFile(resolve(directory, filename), snapshot.bytes);
