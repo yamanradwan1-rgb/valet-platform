@@ -93,7 +93,7 @@ async function post(
       port,
       method: "POST",
       path: "/v1/guest/session/rating",
-      headers: options.rawHeaders ?? headers,
+      headers: options.rawHeaders ? ["Host", "127.0.0.1:" + port, ...options.rawHeaders] : headers,
     }, (response) => {
       const chunks: Buffer[] = [];
       response.on("data", (chunk: Buffer) => chunks.push(chunk));
