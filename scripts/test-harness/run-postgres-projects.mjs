@@ -31,7 +31,6 @@ if (existsSync(selectedConfig) &&
 // before attesting an ambiguous selection.
 const explicitOtherProjects = new Set([
   "api-postgres-standard",
-  "api-postgres-compound",
   "api-postgres-issue215",
   "api-postgres-issue309-browser",
   "api-postgres-issue319-private",

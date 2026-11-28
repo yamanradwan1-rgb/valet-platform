@@ -20,15 +20,9 @@ const raceSignalPattern =
   /(?:\brace|concurren|waitFor(?:Lock|Advisory)|pg_advisory|LOCK\s+TABLE|FOR\s+UPDATE|Promise\.all\s*\()/i;
 const subprocessSignalPattern =
   /(?:node:child_process|runtime:provision|provision-runtime-role|migrate:deploy|run-migrate-deploy|raw-gps-cleanup)/i;
-const compoundMarkers = new Set([
-  "dashboard-api-test-context.ts",
-  "payment-api-test-context.ts",
-  "phase3-operations-gate-test-context.ts",
-  "phase6-core-e2e-test-context.ts",
-]);
 // This HTTP cross-replica fixture holds the admin and primary runtime pools
 // from ConfirmParkedTestContext plus a second live runtime pool.
-const compoundApiTests = new Set(["guest-t4-mutation-retry.integration.test.ts"]);
+const singleWorkerApiTests = new Set(["guest-t4-mutation-retry.integration.test.ts"]);
 // These suites deliberately require an owner-attested private PostgreSQL cluster.
 // Never collect them in the general CI/non-PostgreSQL test lane.
 const issue319PrivateSuite = /^dashboard-issue319-[^/]+\.integration\.test\.ts$/;
@@ -145,13 +139,10 @@ export function discoverTests(rootDir) {
 
 function classifyApi(relativeFile, graph, dbBacked) {
   if (!dbBacked) return "api-non-postgres";
-  if (compoundApiTests.has(relativeFile)) return "api-postgres-compound";
+  if (singleWorkerApiTests.has(relativeFile)) return "api-postgres-standard";
   const sourceText = graph.map((entry) => entry.source).join("\n");
   if (raceSignalPattern.test(`${relativeFile}\n${sourceText}`))
     return "api-postgres-race";
-  if (graph.some((entry) => compoundMarkers.has(entry.basename))) {
-    return "api-postgres-compound";
-  }
   return "api-postgres-standard";
 }
 
