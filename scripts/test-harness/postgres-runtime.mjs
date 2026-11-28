@@ -2,8 +2,7 @@ import { syncBuiltinESMExports } from "node:module";
 
 import { assertExecutableDatabaseAccessAllowed } from "./test-classification.mjs";
 import { patchPostgresOwnershipQueries } from "./postgres-ownership-hooks.mjs";
-import { installBoundedPostgresPools } from "./postgres-pool-cap.mjs";
-import { withFailureRelease, withRelease } from "./postgres-test-release.mjs";
+import { installBoundedPostgresPools, withFailureRelease, withRelease } from "./postgres-pool-cap.mjs";
 import { linuxProcessIdentity } from "./process-identity.mjs";
 const installSymbol = Symbol.for("vaylet.test.postgres.runtime.installed");
 const childHookUrl = new URL("./child-postgres-hook.mjs", import.meta.url).href;
