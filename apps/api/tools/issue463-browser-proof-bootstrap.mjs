@@ -239,14 +239,10 @@ export async function runP7Step(root, name, command, args, env, state, timeoutMs
           step: name, assertions: count ?? null, code: code ?? null, location: line ?? null, ledgerHttpStatus: ledgerHttpStatus ?? null, ledgerReason: ledgerReason ?? null,
         }));
         fail(error);
-      } else if (name === "issue463-p5-final-races.mjs" &&
-          !/"result":"PASS","assertions":56(?:,|\})/u.test(stdout)) {
-        fail(new Error("Issue463 final race proof did not report its exact assertion receipt."));
       } else if (w20Receipts.has(name) && !w20Receipts.get(name).test(stdout)) {
-        fail(new Error("Issue463 W20 SQL proof missing exact passing receipt."));
-      } else if (name !== "issue463-p5-final-races.mjs" && name !== "issue463-db-integrity-lock-proof.mjs" && name.endsWith(".mjs") && name.startsWith("issue463-") &&
-          !/"result":"PASS","assertions":(?:230|26|7|52)(?:,|\})/u.test(stdout)) {
-        fail(new Error("Issue463 SQL proof did not report its assertion receipt: " + name));
+        fail(new Error("Issue463 SQL proof missing exact passing receipt: " + name));
+      } else if (name.endsWith(".mjs") && name.startsWith("issue463-") && !w20Receipts.has(name)) {
+        fail(new Error("Issue463 SQL proof has no registered receipt contract: " + name));
       } else if (["real Issue463 browser proof", "real Issue463 historical restore proof"].includes(name) &&
           !/Tests\s+1 passed\s+\(1\)/u.test(
             stdout.replaceAll("\u001b", "").replace(/\[[0-9;]*m/gu, ""),
