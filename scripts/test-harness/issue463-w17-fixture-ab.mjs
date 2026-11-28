@@ -3,13 +3,12 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
-import {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
-  rmSync, symlinkSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createHash } from "node:crypto";
+import {
+  abContext, abFailure, abReceipt,
+} from "./issue463-w17-fixture-ab-diagnostics.mjs";
 import {
   attestFixtureSources, alternatingFixtures, summarizeFixtureTimings,
   W17_AB_SOURCES,
@@ -20,6 +19,7 @@ import {
   launchOwned, ownedPsql,
 } from "./issue463-w9-proof-docker.mjs";
 import { execute } from "./issue463-w9-proof-process.mjs";
+import { materializeSnapshot } from "./issue463-w17-fixture-ab-snapshots.mjs";
 import {
   dbUrl, removeFixture, verifyMigrationHistory,
 } from "./issue463-w17-fixture-ab-database.mjs";
@@ -27,25 +27,46 @@ import {
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const { Pool } = createRequire(join(root, "packages/database/package.json"))("pg");
 const safeIdentifier = /^[a-z_][a-z0-9_]{0,62}$/u;
-const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 const time = () => Number(process.hrtime.bigint()) / 1e6;
 const secret = () => randomBytes(32).toString("hex");
 const elapsed = (start) => Math.round((time() - start) * 10) / 10;
 const signalState = { interrupted: false };
 const signalInterrupt = () => { signalState.interrupted = true; };
+let activeStep = abContext("source_preflight");
+async function stage(name, action, arm = null, index = null) {
+  activeStep = abContext(name, arm, index);
+  try { return await action(); }
+  catch (error) { throw abFailure(error, activeStep); }
+}
+function childError(code, exitCode = null) {
+  const error = new Error("A/B child execution result");
+  error.code = code;
+  error.exitCode = exitCode;
+  return error;
+}
 const run = async (argv, options) => {
   if (signalState.interrupted) {
-    throw new Error("AB_INTERRUPTED");
+    throw childError("AB_INTERRUPTED");
   }
-  const value = await execute(argv, {
-    ...options, timeoutMs: 180_000, maxBytes: 100_000,
-  });
+  let value;
+  try {
+    value = await execute(argv, {
+      ...options, timeoutMs: 180_000, maxBytes: 100_000,
+    });
+  } catch (error) {
+    // The shared child wrapper reports spawn failure as a short fixed phrase.
+    // Recognize only exact enumerated OS codes; never echo arbitrary messages.
+    const match = typeof error?.message === "string" &&
+      /^Process could not start: (ENOENT|EACCES|EPERM|EINVAL|ENOTDIR)$/u
+        .exec(error.message);
+    if (match) throw childError(match[1]);
+    throw error;
+  }
   // Child stdout/stderr can contain passwords, SQL text or URLs.
-  if (value.code !== 0 || value.timedOut || value.truncated) {
-    throw new Error(`AB_COMMAND_FAILED code=${String(value.code)}
-      timedOut=${value.timedOut} truncated=${value.truncated}`);
-  }
-  if (signalState.interrupted) throw new Error("AB_INTERRUPTED");
+  if (value.timedOut) throw childError("AB_CHILD_TIMEOUT");
+  if (value.truncated) throw childError("AB_CHILD_OUTPUT_LIMIT");
+  if (value.code !== 0) throw childError("AB_CHILD_EXIT", value.code);
+  if (signalState.interrupted) throw childError("AB_INTERRUPTED");
 };
 
 function preflightExecution() {
@@ -98,53 +119,6 @@ function cleanEnvironment(snapshot, url, runtimeUrl, managementUrl) {
   };
 }
 
-async function materializeSnapshot(scratch, arm) {
-  const snapshot = join(scratch, arm);
-  mkdirSync(snapshot);
-  const archive = join(scratch, arm + ".tar");
-  // Hold executable/provisioning source constant at the current reviewed
-  // revision; only the exact official migration archive changes by arm.
-  // The historical baseline differs in an imported provisioning ACL helper.
-  await run(["git", "-C", root, "archive", "--format=tar",
-    "--output", archive, W17_AB_SOURCES.current157,
-    "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
-    "packages/database"]);
-  await run(["tar", "-xf", archive, "-C", snapshot]);
-  rmSync(archive);
-  if (arm === "baseline155") {
-    const historical = join(scratch, "baseline-migrations.tar");
-    await run(["git", "-C", root, "archive", "--format=tar",
-      "--output", historical, W17_AB_SOURCES.baseline155,
-      "packages/database/prisma/migrations"]);
-    // Only transient archived copies are replaced. Never alter any Git source,
-    // checked-in migration or historical migration SQL bytes.
-    rmSync(join(snapshot, "packages/database/prisma/migrations"),
-      { recursive: true, force: true });
-    await run(["tar", "-xf", historical, "-C", snapshot]);
-    rmSync(historical);
-  }
-  const mainModules = join(root, "node_modules");
-  const databaseModules = join(root, "packages/database/node_modules");
-  if (!existsSync(mainModules) || !existsSync(databaseModules)) {
-    throw new Error("Pinned local dependency installation missing.");
-  }
-  symlinkSync(mainModules, join(snapshot, "node_modules"),
-    process.platform === "win32" ? "junction" : "dir");
-  symlinkSync(databaseModules, join(snapshot, "packages/database/node_modules"),
-    process.platform === "win32" ? "junction" : "dir");
-  const dirs = readdirSync(join(snapshot, "packages/database/prisma/migrations"),
-    { withFileTypes: true }).filter((entry) => entry.isDirectory());
-  if (dirs.length !== (arm === "baseline155" ? 155 : 157)) {
-    throw new Error("Git archive migration inventory differs from source pin.");
-  }
-  const inventory = new Map(dirs.map((entry) => [
-    entry.name, sha256(readFileSync(join(
-      snapshot, "packages/database/prisma/migrations", entry.name, "migration.sql",
-    ))),
-  ]));
-  return { snapshot, inventory };
-}
-
 async function executePnpm(snapshot, task, env) {
   const args = ["--filter", "@valet/database", task];
   await run(process.platform === "win32"
@@ -153,18 +127,21 @@ async function executePnpm(snapshot, task, env) {
 }
 
 async function oneFixture(identity, source, item) {
-  if (signalState.interrupted) throw new Error("AB_INTERRUPTED");
-  const details = await containerDetails(identity.containerId);
-  if (details.Id !== identity.containerId ||
-      details.Image !==
-        "sha256:ab20e934b27ba3ff927c1b4c9ff8cf6c32f315f743efe68dd3441182a87fb085" ||
-      details.Config?.Labels?.["vaylet.issue463.w9.owner"] !== identity.owner ||
-      details.State?.Status !== "running" ||
-      details.NetworkSettings?.Ports?.["5432/tcp"]?.[0]?.HostIp !== "127.0.0.1" ||
-      Number(details.NetworkSettings?.Ports?.["5432/tcp"]?.[0]?.HostPort) !==
-        identity.port) {
-    throw new Error("A/B disposable PG17 identity/port changed between fixtures.");
-  }
+  const { arm, index } = item;
+  await stage("fixture_identity", async () => {
+    if (signalState.interrupted) throw childError("AB_INTERRUPTED");
+    const details = await containerDetails(identity.containerId);
+    if (details.Id !== identity.containerId ||
+        details.Image !==
+          "sha256:ab20e934b27ba3ff927c1b4c9ff8cf6c32f315f743efe68dd3441182a87fb085" ||
+        details.Config?.Labels?.["vaylet.issue463.w9.owner"] !== identity.owner ||
+        details.State?.Status !== "running" ||
+        details.NetworkSettings?.Ports?.["5432/tcp"]?.[0]?.HostIp !== "127.0.0.1" ||
+        Number(details.NetworkSettings?.Ports?.["5432/tcp"]?.[0]?.HostPort) !==
+          identity.port) {
+      throw new Error("A/B disposable PG17 identity/port changed between fixtures.");
+    }
+  }, arm, index);
   const name = `w17_ab_${identity.prefix}_${item.index}`;
   const runtimeRole = `w17_ab_role_${identity.prefix}_${item.index}`;
   if (!safeIdentifier.test(name) || !safeIdentifier.test(runtimeRole)) {
@@ -179,27 +156,32 @@ async function oneFixture(identity, source, item) {
   let problem;
   try {
     const start = time();
-    const bootstrap = new Pool({ connectionString: dbUrl(identity, "valet",
-      "valet", identity.migratorSecret), max: 2 });
-    try { await bootstrap.query(`CREATE DATABASE "${name}"`); }
-    finally { await bootstrap.end(); }
+    await stage("fixture_create", async () => {
+      const bootstrap = new Pool({ connectionString: dbUrl(identity, "valet",
+        "valet", identity.migratorSecret), max: 2 });
+      try { await bootstrap.query(`CREATE DATABASE "${name}"`); }
+      finally { await bootstrap.end(); }
+    }, arm, index);
     measured.ms.create = elapsed(start);
     const migrateStart = time();
-    await executePnpm(source.snapshot, "migrate:deploy", env);
+    await stage("fixture_migrate", () =>
+      executePnpm(source.snapshot, "migrate:deploy", env), arm, index);
     measured.ms.migrate = elapsed(migrateStart);
-    measured.migrations = await verifyMigrationHistory(
-      migratorUrl, source.inventory, name,
-    );
+    measured.migrations = await stage("fixture_history", () =>
+      verifyMigrationHistory(migratorUrl, source.inventory, name), arm, index);
     const provisionStart = time();
-    await executePnpm(source.snapshot, "runtime:provision", env);
+    await stage("fixture_provision", () =>
+      executePnpm(source.snapshot, "runtime:provision", env), arm, index);
     measured.ms.provision = elapsed(provisionStart);
   } catch (error) {
     problem = error;
   } finally {
     const teardownStart = time();
-    try { await removeFixture(identity, name, runtimeRole); }
-    catch {
-      problem ??= new Error("Owned fixture teardown failed.");
+    try {
+      await stage("fixture_teardown", () =>
+        removeFixture(identity, name, runtimeRole), arm, index);
+    } catch (error) {
+      problem ??= error;
     }
     measured.ms.teardown = elapsed(teardownStart);
   }
@@ -208,44 +190,74 @@ async function oneFixture(identity, source, item) {
 }
 
 async function main() {
-  const sourceAttestation = preflightExecution();
+  const sourceAttestation = await stage("source_preflight", () => preflightExecution());
   if (!sourceAttestation) return;
   process.on("SIGINT", signalInterrupt);
   process.on("SIGTERM", signalInterrupt);
   const identity = createIdentity();
   identity.databaseNames = [];
-  let scratch, verifiedCleanup = false;
+  let scratch, failure = null, dockerAttempted = false;
+  const cleanup = { container: "NOT_ALLOCATED", scratch: "NOT_CREATED" };
   const records = [];
   try {
     const parent = join(root, "tmp");
-    mkdirSync(parent, { recursive: true });
-    scratch = mkdtempSync(join(parent, "issue463-w17-ab-"));
+    scratch = await stage("snapshot_extract", () => {
+      mkdirSync(parent, { recursive: true });
+      return mkdtempSync(join(parent, "issue463-w17-ab-"));
+    });
     const snapshots = {};
     for (const arm of Object.keys(W17_AB_SOURCES)) {
-      snapshots[arm] = await materializeSnapshot(scratch, arm);
+      snapshots[arm] = await materializeSnapshot({
+        root, scratch, arm, stage, run,
+      });
     }
-    await checkLocalDocker();
-    await launchOwned(identity);
-    const control = await ownedPsql(identity,
-      "SELECT system_identifier::text FROM pg_control_system();");
-    const sysid = control.stdout.match(/\b[0-9]{15,20}\b/u)?.[0];
-    if (!sysid) throw new Error("Owned PG17 system identifier missing.");
-    identity.systemId = sysid;
-    await bootstrapExactCiRoles(identity);
+    await stage("docker_preflight", () => checkLocalDocker());
+    dockerAttempted = true;
+    await stage("docker_launch", () => launchOwned(identity));
+    await stage("cluster_identity", async () => {
+      const control = await ownedPsql(identity,
+        "SELECT system_identifier::text FROM pg_control_system();");
+      const sysid = control.stdout.match(/\b[0-9]{15,20}\b/u)?.[0];
+      if (!sysid) throw new Error("Owned PG17 system identifier missing.");
+      identity.systemId = sysid;
+    });
+    await stage("roles_bootstrap", () => bootstrapExactCiRoles(identity));
     for (const item of alternatingFixtures(4)) {
       records.push(await oneFixture(identity, snapshots[item.arm], item));
     }
-    if (signalState.interrupted) throw new Error("AB_INTERRUPTED");
+    if (signalState.interrupted) throw childError("AB_INTERRUPTED");
+  } catch (error) {
+    failure = abFailure(error, activeStep);
   } finally {
-    try { await destroyOwned(identity); verifiedCleanup = true; }
-    finally {
-      if (scratch) rmSync(scratch, { recursive: true, force: true });
-      process.off("SIGINT", signalInterrupt);
-      process.off("SIGTERM", signalInterrupt);
+    try {
+      if (dockerAttempted) {
+        await stage("container_cleanup", () => destroyOwned(identity));
+        cleanup.container = "VERIFIED";
+      }
+    } catch (error) {
+      cleanup.container = "UNVERIFIED";
+      failure ??= abFailure(error, activeStep);
     }
+    try {
+      if (scratch) await stage("scratch_cleanup", () =>
+        rmSync(scratch, { recursive: true, force: true }));
+      cleanup.scratch = scratch ? "VERIFIED" : "NOT_CREATED";
+    } catch (error) {
+      cleanup.scratch = "UNVERIFIED";
+      failure ??= abFailure(error, activeStep);
+    }
+    process.off("SIGINT", signalInterrupt);
+    process.off("SIGTERM", signalInterrupt);
   }
-  if (!verifiedCleanup || records.length !== 8) {
-    throw new Error("A/B fixture timing lacked verified cleanup or measurements.");
+  if (!failure && records.length !== 8) {
+    failure = abFailure(new Error("Missing A/B measured rows"),
+      abContext("final_receipt"));
+  }
+  if (failure) {
+    console.error("W17_AB_FAILURE " + JSON.stringify(
+      abReceipt(failure, cleanup, records)));
+    process.exitCode = 1;
+    return;
   }
   console.log("W17_AB_FINAL " + JSON.stringify({
     source: sourceAttestation, pgMajor: 17,
@@ -256,8 +268,11 @@ async function main() {
   }));
 }
 
-await main().catch(() => {
+await main().catch((error) => {
   // No subprocess content, credentials, database URLs, or test SQL in stderr.
-  console.error("W17_AB_FAILED: source, fixture, execution or cleanup invariant.");
+  console.error("W17_AB_FAILURE " + JSON.stringify(abReceipt(
+    abFailure(error, abContext("source_preflight")),
+    { container: "NOT_ALLOCATED", scratch: "NOT_CREATED" },
+  )));
   process.exitCode = 1;
 });

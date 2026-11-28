@@ -189,3 +189,58 @@ use `auto_explain` in an **owned** PostgreSQL 17 container:
 
 No `auto_explain`, new runtime grants, container, database or logging
 configuration was started or modified during preparation.
+
+## 2026-11-28 — failed first execution and source-only diagnostic correction
+
+Prime explicitly authorized one isolated Docker/PG A/B execution on exact
+runner commit `956ec47c01e98868be6645b3d36175915a8d7883`.
+That execution exited **1**, without an `W17_AB_FINAL` receipt or
+per-arm measurements; the previous error handler output only
+`W17_AB_FAILED: source, fixture, execution or cleanup invariant.`.
+The worktree remained clean, the temporary scratch directory was absent
+and no container matching the reviewed W9 ownership/purpose label remained.
+**Neither the failing stage nor the underlying cause was observed.** Do not
+interpret the attempt as positive or negative A/B performance evidence.
+
+The next local correction is *test-only, diagnostics-only*. It retains the
+exact migration inventory, roles, official child commands, gated
+owner-approved Docker preflight, same per-fixture teardown and fail-closed
+history verification:
+
+- `issue463-w17-fixture-ab-diagnostics.mjs` restricts failure output to
+  **allowlisted stage**, `baseline155`/`current157` arm,
+  fixture index 1–8, structural class (`CHILD_EXIT`, `CHILD_TIMEOUT`,
+  `CHILD_OUTPUT_LIMIT`, approved OS code, approved 5-character SQLSTATE,
+  or `INVARIANT`), numeric subprocess exit code 0–255 and explicit
+  container/scratch cleanup outcome. Completed fixture receipts expose only
+  arm, index and migration count. Raw thrown messages, stacks, SQL, environment,
+  command arguments, stdout, stderr, credentials and URLs are **never logged**.
+- `issue463-w17-fixture-ab-source-probe.mjs` is a separate,
+  **no Docker/no PG** static probe. It uses the same snapshot function,
+  checks exact 155/157 directory and bytes, executes both Git archives,
+  extracts through the local Windows `tar`, creates original dependency
+  junctions, resolves `pg`/`prisma` from each snapshot, and runs
+  `pnpm --filter @valet/database exec node --check` against the actual
+  migrate/provision source in each snapshot. It never invokes the migration
+  or provisioning executable. Successful run is reproducible via:
+
+  ```text
+  node scripts/test-harness/issue463-w17-fixture-ab-source-probe.mjs
+  ```
+
+  Static result: **PASS on both arms, 155/157**, scratch removed, Docker/DB
+  untouched. That excludes basic Git archive/tar extraction, junction,
+  dependency-resolution and PNPM workspace *source-check* failures as
+  immediate explanations; it does **not** establish why the guarded
+  integration run failed, nor prove actual Prisma SQL execution.
+- Unit tests in `issue463-w17-fixture-ab-diagnostics.test.mjs` prove
+  constrained stages, arm/index bounds, subprocess code classification and
+  redaction of deliberately injected secret-bearing errors. The no-gate
+  runner returns a structural `source_preflight` failure **before**
+  starting Docker or PostgreSQL, as required.
+
+Upon next explicit exclusive PG authorization, **only the exact reviewed
+committed runner** may execute. Capture `W17_AB_FINAL` if successful or
+`W17_AB_FAILURE` if unsuccessful, with structural stage/arm/index and
+cleanup outcome; no assertions about migration overhead until an actual
+complete A/B receipt is obtained.
