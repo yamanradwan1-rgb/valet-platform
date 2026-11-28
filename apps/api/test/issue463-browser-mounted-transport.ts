@@ -92,7 +92,7 @@ function cookieFrom(response: Response, name: string): string {
   return value;
 }
 
-async function browserCookie(apiOrigin: string, token: string, origin: string): Promise<string> {
+export async function browserCookie(apiOrigin: string, token: string, origin: string): Promise<string> {
   const mutation = {
     origin,
     [GUEST_BROWSER_CSRF_HEADER]: GUEST_BROWSER_CSRF_VALUE,
