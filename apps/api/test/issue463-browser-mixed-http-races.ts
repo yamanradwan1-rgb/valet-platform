@@ -6,6 +6,7 @@ import {
   GUEST_BROWSER_CSRF_HEADER, GUEST_BROWSER_CSRF_VALUE,
   guestRatingSubmissionResponseSchema,
 } from "@valet/contracts";
+import { AntiAbuseKeyDeriver } from "../src/modules/anti-abuse/anti-abuse-key";
 import type { acquireIssue463BrowserTarget } from "./issue463-browser-target";
 import { seedIssue463Browser } from "./issue463-browser-seed";
 
@@ -100,6 +101,25 @@ export async function verifyIssue463HttpMixedCredentialRaces(
     expect(row.rating).toBe(body.rating);
     expect(row.comment).toBe(firstComment===null?null:
       (a.status===200?firstComment:secondComment));
+    // Both credentials must consume Class-C events under the same visit group.
+    // A business conflict must not leave orphan PENDING or ungrouped events.
+    const deriver = new AntiAbuseKeyDeriver();
+    const group = deriver.derive("v1:guest-token", "visit:"+visit.id).keyHash;
+    const credentialKeys = [
+      deriver.derive("v1:guest-token",visit.token).keyHash,
+      deriver.derive("v1:guest-token",browser).keyHash,
+    ].sort();
+    const accounting = await target.client.query<{
+      key_hash:string;group_key_hash:string|null;state:string;
+      request_class:string|null;
+    }>(`SELECT key_hash,group_key_hash,state,request_class
+      FROM public.anti_abuse_events
+      WHERE scope='v1:guest-token'
+        AND (group_key_hash=$1 OR key_hash=ANY($2::text[]))
+      ORDER BY key_hash`,[group,credentialKeys]);
+    expect(accounting.rows).toEqual(credentialKeys.map(key_hash=>({
+      key_hash,group_key_hash:group,state:"COUNTED",request_class:"C",
+    })));
     receipt.push({scenario,statuses,parents:row.parents,children:row.children});
   }
   await run("GA07_LEGACY2_BROWSER4_NULL","bearer","browser",4,4,null,null,true);

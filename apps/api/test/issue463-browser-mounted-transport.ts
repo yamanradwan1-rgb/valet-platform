@@ -180,6 +180,10 @@ export async function verifyIssue463MountedTransportBoundaries(
   expectSafe(await rawRating(apiOrigin, encode(scoped), [
     ...bearer, "Cookie", browser,
   ]), "GUEST_ACCESS_INVALID", 401);
+  expectSafe(await rawRating(apiOrigin, encode(scoped), [
+    ...browserHeaders, "Cookie", browser,
+    "Origin", allowedOrigin, GUEST_BROWSER_CSRF_HEADER, GUEST_BROWSER_CSRF_VALUE,
+  ]), "GUEST_ACCESS_INVALID", 401);
 
   for (const headers of [
     browserHeaders,
