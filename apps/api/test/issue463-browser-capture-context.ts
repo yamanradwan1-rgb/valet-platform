@@ -117,7 +117,7 @@ export async function settledIssue463CaptureContext(page: ContextPage): Promise<
       ["feedback-heading", "#feedback-heading"],
       ["feedback-section", '[data-testid="customer-feedback-section"]'],
       ["feedback-recent", '[data-testid="feedback-recent-list"]'],
-    ]) {
+    ] as const) {
       const node = document.querySelector(selector);
       if (!node) continue;
       const box = node.getBoundingClientRect();
