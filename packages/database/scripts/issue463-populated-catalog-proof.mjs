@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import process from "node:process";
+import { fileURLToPath, URL } from "node:url";
+import console from "node:console";
 import pg from "pg";
 import { assertLocalDocker, assertOwnedContainer }
   from "../../../apps/api/tools/issue463-browser-proof-docker.mjs";

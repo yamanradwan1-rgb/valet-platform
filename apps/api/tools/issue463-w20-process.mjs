@@ -2,6 +2,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { join } from "node:path";
 import process from "node:process";
+import { setTimeout, clearTimeout } from "node:timers";
 
 export function runtimeFailureMetadata(raw) {
   const types = [

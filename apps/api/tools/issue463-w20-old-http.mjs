@@ -1,5 +1,6 @@
 // Exact old Nest HTTP ABI against one pre-rated disposable historical visit.
 // Quota accounting may change; rating/visit/comment business rows must not.
+/* global fetch, AbortSignal */
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { join } from "node:path";

@@ -1,12 +1,15 @@
 // Dedicated old API at reviewed pre-scoped commit. No shared or production URL.
+/* global fetch, AbortSignal */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, realpathSync, rmdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import process from "node:process";
+import { clearTimeout, setTimeout } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
+import { URL } from "node:url";
 import {
   attestLegacyBinaryBaseline, legacyBinaryCommit,
 } from "./issue463-w20-populated-source.mjs";
