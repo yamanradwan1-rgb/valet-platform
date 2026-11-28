@@ -8,6 +8,7 @@ import process from "node:process";
 import { clearTimeout, setTimeout } from "node:timers";
 import { pathToFileURL, URL } from "node:url";
 import { assertMigrationTarget } from "./issue463-browser-proof-migration.mjs";
+import { w20Receipts } from "./issue463-w20-proof-receipts.mjs";
 
 const fixedRoles = Object.freeze({
   staff: "vaylet_staff_auth_writer",
@@ -28,6 +29,8 @@ export const P7_REQUIRED_FILES = Object.freeze([
   "apps/api/test/issue463-browser-seed.ts",
   "apps/api/test/issue463-browser-apps.ts",
   "packages/database/scripts/provision-rating-feedback-role.mjs",
+  "packages/database/scripts/issue463-legacy-dormant-proof.mjs",
+  "packages/database/scripts/issue463-db-integrity-lock-proof.mjs",
   "packages/database/scripts/provision-option-c-protected-cutover.mjs",
   "packages/database/scripts/provision-runtime-role.mjs",
   "packages/database/scripts/provision-s04-proof-key.mjs",
@@ -239,7 +242,9 @@ export async function runP7Step(root, name, command, args, env, state, timeoutMs
       } else if (name === "issue463-p5-final-races.mjs" &&
           !/"result":"PASS","assertions":56(?:,|\})/u.test(stdout)) {
         fail(new Error("Issue463 final race proof did not report its exact assertion receipt."));
-      } else if (name !== "issue463-p5-final-races.mjs" && name.endsWith(".mjs") && name.startsWith("issue463-") &&
+      } else if (w20Receipts.has(name) && !w20Receipts.get(name).test(stdout)) {
+        fail(new Error("Issue463 W20 SQL proof missing exact passing receipt."));
+      } else if (name !== "issue463-p5-final-races.mjs" && name !== "issue463-db-integrity-lock-proof.mjs" && name.endsWith(".mjs") && name.startsWith("issue463-") &&
           !/"result":"PASS","assertions":(?:230|26|7|52)(?:,|\})/u.test(stdout)) {
         fail(new Error("Issue463 SQL proof did not report its assertion receipt: " + name));
       } else if (["real Issue463 browser proof", "real Issue463 historical restore proof"].includes(name) &&
@@ -280,6 +285,9 @@ export async function provisionP7(root, env, state) {
   await runP7Step(databaseRoot, "rating feedback PREPARE (dormant LEGACY)",
     process.execPath, [script], { ...env, RATING_FEEDBACK_STAGE: "PREPARE" },
     state, timeout);
+  await runP7Step(root, "rating feedback LEGACY dormant negative proof",
+    process.execPath, ["packages/database/scripts/issue463-legacy-dormant-proof.mjs"],
+    { ...env, RATING_FEEDBACK_STAGE: "PREPARE" }, state, timeout);
   await runP7Step(databaseRoot, "Option C protected cutover",
     process.execPath, ["scripts/provision-option-c-protected-cutover.mjs"],
     env, state, timeout);

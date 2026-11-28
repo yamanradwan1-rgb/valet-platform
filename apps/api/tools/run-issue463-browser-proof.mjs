@@ -99,6 +99,7 @@ async function execute() {
     const proofEnv = { ...env, RATING_FEEDBACK_STAGE: "P5_TEST" };
     for (const file of [
       "issue463-p2-disposable-smoke.mjs",
+      "issue463-db-integrity-lock-proof.mjs",
       "issue463-p2-disposable-privacy-races.mjs",
       "issue463-p5-disposable-projection.mjs",
       "issue463-p5-disposable-ma-lk.mjs",
