@@ -17,6 +17,7 @@ import { verifyIssue463HttpMixedCredentialRaces } from "./issue463-browser-mixed
 import { verifyIssue463MountedTransportBoundaries } from "./issue463-browser-mounted-transport";
 import { verifyIssue463MountedObserverPrivacy } from "./issue463-browser-observer-proof";
 import { verifyIssue463NoPrivateBrowserPersistence } from "./issue463-browser-private-persistence";
+import { issue463DashboardDiagnostic } from "./issue463-dashboard-diagnostic";
 import { verifyIssue463GuestRetries } from "./issue463-browser-submission-reads";
 import { verifyIssue463LedgerSql } from "./issue463-browser-ledger-proof";
 import { createIssue463BrowserEvidence } from "./issue463-browser-evidence";
@@ -184,28 +185,37 @@ describe.runIf(enabled)("Issue463 owned production browser proof", () => {
               await rate(second,null);
               await rate(lost,"Issue463 synthetic lost-response proof.",true);
               console.info("P7_MILESTONE GUEST_COMMITTED");
+              const dashboardDiagnostic = issue463DashboardDiagnostic();
+              dashboardDiagnostic.mark("CONTEXT");
+              try {
               const context = await browser.newContext({viewport:{width:1440,height:900},serviceWorkers:"block"});
               try {
                 await context.addInitScript(() => localStorage.setItem("vaylet_dashboard_locale","en"));
                 const page = await context.newPage();
                 page.setDefaultTimeout(25_000);
+                dashboardDiagnostic.mark("ROUTE");
                 await page.goto(apps.dashboardOrigin+"/analytics?preset=LAST_30_DAYS");
+                dashboardDiagnostic.mark("LOGIN");
                 await page.getByLabel("Email").fill(fixture.email);
                 await page.getByLabel("Password").fill(fixture.password);
                 await page.getByRole("button",{name:"Sign in"}).click();
+                dashboardDiagnostic.mark("ORGANIZATION");
                 const organizations = page.locator('section[data-authority="LOCATION_MANAGER"] button');
                 await organizations.first().waitFor();
                 expect(await organizations.count()).toBe(1);
                 await organizations.first().click();
+                dashboardDiagnostic.mark("LOCATION");
                 const locations = page.locator('section[aria-label="Locations"] button');
                 await locations.first().waitFor();
                 expect(await locations.count()).toBe(1);
                 await locations.first().click();
+                dashboardDiagnostic.mark("FEEDBACK");
                 const feedback = page.getByTestId("customer-feedback-section");
                 await feedback.waitFor();
                 const toggles = feedback.getByRole("button",{name:/View comment for/});
                 await expect.poll(() => toggles.count()).toBe(2);
                 await evidence.capture(page, "dashboard-en-light-collapsed");
+                dashboardDiagnostic.mark("COMMENT_DISCLOSURE");
                 const names = await toggles.all();
                 let found = false;
                 for (const toggle of names) {
@@ -220,7 +230,9 @@ describe.runIf(enabled)("Issue463 owned production browser proof", () => {
                   }
                 }
                 expect(found).toBe(true);
+                dashboardDiagnostic.mark("PERSISTENCE");
                 await verifyIssue463NoPrivateBrowserPersistence(page, comment);
+                dashboardDiagnostic.mark("VISUAL");
                 // The real feedback section must fit before any document-crop
                 // evidence; 900px previously clipped 770px RTL sections.
                 await page.setViewportSize({width:1440,height:1200});
@@ -264,6 +276,7 @@ describe.runIf(enabled)("Issue463 owned production browser proof", () => {
                 }
                 console.info("P7_MILESTONE DASHBOARD_DISCLOSED");
               } finally { await context.close(); }
+              } catch (error) { throw dashboardDiagnostic.failure(error); }
               await verifyIssue463RatingReads(target, proxy.origin, apps.dashboardOrigin, fixture, deniedFixture, comment);
               console.info("P7_MILESTONE READ_SCOPE_PARITY");
               // Separate visual tenant and captures follow the completed real
