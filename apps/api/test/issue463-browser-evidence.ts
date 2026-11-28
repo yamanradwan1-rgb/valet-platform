@@ -1,81 +1,122 @@
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import sharp from "sharp";
 
 import type { acquireIssue463BrowserTarget } from "./issue463-browser-target";
+import {
+  settledIssue463CaptureContext,
+  type CaptureContext,
+  type ContextPage,
+} from "./issue463-browser-capture-context";
 
 type Target = Awaited<ReturnType<typeof acquireIssue463BrowserTarget>>;
+type Rect = { x: number; y: number; width: number; height: number };
 
 interface ScreenshotLocator {
   scrollIntoViewIfNeeded(): Promise<void>;
-  screenshot(options: { path: string; animations: "disabled" }): Promise<Buffer>;
-  boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null>;
+  boundingBox(): Promise<Rect | null>;
+  evaluate(fn: (element: BrowserElement) => void): Promise<void>;
 }
-interface CaptureContext {
-  locale: string; theme: string | null; direction: string;
-  dpr: number; viewport: { width: number; height: number };
-  fontFamily: string; fontStatus: string; browser: string;
+interface BrowserElement {
+  parentElement: BrowserElement | null;
+  scrollTop: number;
+  scrollLeft: number;
 }
-interface ScreenshotPage {
-  screenshot(options: { path: string; animations: "disabled"; fullPage: boolean }): Promise<Buffer>;
-  evaluate<T>(fn: () => T | Promise<T>): Promise<T>;
-  waitForTimeout(ms: number): Promise<void>;
-}
-// Browser globals are intentionally module-local, not DOM lib overloads in API.
-declare const document: {
-  fonts: { ready: Promise<unknown>; status: string };
-  documentElement: { lang: string; dir: string; getAttribute(name: string): string | null };
-  body: unknown;
-};
-declare const innerWidth: number;
-declare const innerHeight: number;
-declare const devicePixelRatio: number;
-declare const navigator: { userAgent: string };
-declare function getComputedStyle(element: unknown): { fontFamily: string };
-
-async function settledCaptureContext(page: ScreenshotPage): Promise<CaptureContext> {
-  await page.evaluate(async () => { await document.fonts.ready; });
-  // Same stabilization interval as immutable Guest verify.cjs.
-  await page.waitForTimeout(300);
-  return page.evaluate(() => ({
-    locale: document.documentElement.lang,
-    theme: document.documentElement.getAttribute("data-theme"),
-    direction: document.documentElement.dir,
-    dpr: devicePixelRatio, viewport: { width: innerWidth, height: innerHeight },
-    fontFamily: getComputedStyle(document.body).fontFamily,
-    fontStatus: document.fonts.status, browser: navigator.userAgent,
-  }));
+interface ScreenshotPage extends ContextPage {
+  screenshot(options: {
+    path?: string; animations: "disabled"; fullPage: boolean;
+  }): Promise<Buffer>;
 }
 
-/** Candidate-only synthetic browser captures, NOT frozen pixel acceptance. */
+interface CaptureRegion {
+  viewport: Rect;
+  document: Rect;
+  clipPixels: { left: number; top: number; width: number; height: number };
+}
+declare const window: { scrollTo(x: number, y: number): void };
+
+async function captureDocumentRegion(
+  page: ScreenshotPage, region: ScreenshotLocator, context: CaptureContext,
+): Promise<{ bytes: Buffer; geometry: CaptureRegion }> {
+  const bounds = await region.boundingBox();
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
+    throw Error("Issue463 visual region has no positive rendered bounds.");
+  }
+  // Never accept a section partly outside the rendered viewport. In particular
+  // a 763x743 panel in a 803x600 viewport previously yielded blank pixels.
+  if (bounds.x < -0.01 || bounds.y < -0.01 ||
+      bounds.x + bounds.width > context.viewport.width + 0.01 ||
+      bounds.y + bounds.height > context.viewport.height + 0.01) {
+    throw Error("Issue463 section cannot fit in the screenshot viewport.");
+  }
+  const documentRect: Rect = {
+    x: bounds.x + context.scroll.x, y: bounds.y + context.scroll.y,
+    width: bounds.width, height: bounds.height,
+  };
+  const left = Math.floor(documentRect.x * context.dpr);
+  const top = Math.floor(documentRect.y * context.dpr);
+  const right = Math.ceil((documentRect.x + bounds.width) * context.dpr);
+  const bottom = Math.ceil((documentRect.y + bounds.height) * context.dpr);
+  const clipPixels = { left, top, width: right - left, height: bottom - top };
+  // A full-page image retains the page/document origin. Crop exact measured
+  // coordinates, without a color filter, masks, invented UI or re-rendering.
+  const pagePng = await page.screenshot({ animations: "disabled", fullPage: true });
+  const image = sharp(pagePng);
+  const metadata = await image.metadata();
+  if (left < 0 || top < 0 || !metadata.width || !metadata.height ||
+      right > metadata.width || bottom > metadata.height) {
+    throw Error("Issue463 measured document region exceeds real captured pixels.");
+  }
+  const bytes = await image.extract(clipPixels).png().toBuffer();
+  return {
+    bytes,
+    geometry: { viewport: bounds, document: documentRect, clipPixels },
+  };
+}
+
+/** Candidate-only real-browser evidence, never implicit frozen acceptance. */
 export async function createIssue463BrowserEvidence(target: Target) {
   if (!/^[a-f0-9]{32}$/.test(target.owner) || !/^[a-f0-9]{40}$/.test(target.candidate)) {
-    throw new Error("Issue463 invalid evidence owner/candidate.");
+    throw Error("Issue463 invalid evidence owner/candidate.");
   }
   const parent = resolve(process.cwd(), "../../tmp/issue463-p7-proof");
   const directory = resolve(parent, target.owner);
   await mkdir(parent, { recursive: true });
   await mkdir(directory);
-  const captures: { name: string; sha256: string; context: CaptureContext; region?: {x:number;y:number;width:number;height:number} }[] = [];
+  const captures: {
+    name: string; sha256: string; context: CaptureContext; region?: CaptureRegion;
+  }[] = [];
   return {
     async capture(page: ScreenshotPage, name: string, region?: ScreenshotLocator) {
       if (!/^[a-z0-9-]{1,60}$/.test(name) || captures.some(item => item.name === name)) {
-        throw new Error("Issue463 duplicate/invalid capture identity.");
+        throw Error("Issue463 duplicate/invalid capture identity.");
       }
+      if (region) {
+        // Restore every ancestor's actual scroll origin before measuring a
+        // new locale/theme. Keyboard focus can otherwise place RTL y < 0.
+        await region.evaluate((element) => {
+          for (let node = element.parentElement; node; node = node.parentElement) {
+            node.scrollTop = 0;
+            node.scrollLeft = 0;
+          }
+          window.scrollTo(0, 0);
+        });
+        await region.scrollIntoViewIfNeeded();
+      }
+      const context = await settledIssue463CaptureContext(page);
+      const snapshot = region
+        ? await captureDocumentRegion(page, region, context)
+        : { bytes: await page.screenshot({ animations: "disabled", fullPage: true }) };
       const filename = name + ".png";
-      if (region) await region.scrollIntoViewIfNeeded();
-      const context = await settledCaptureContext(page);
-      const bounds = region ? await region.boundingBox() : null;
-      if (region && !bounds) throw Error("Issue463 capture region not visible.");
-      const bytes = region ? await region.screenshot({
-        path: resolve(directory, filename), animations: "disabled",
-      }) : await page.screenshot({
-        path: resolve(directory, filename), animations: "disabled", fullPage: true,
+      await writeFile(resolve(directory, filename), snapshot.bytes);
+      captures.push({
+        name, sha256: createHash("sha256").update(snapshot.bytes).digest("hex"),
+        context, ...("geometry" in snapshot ? { region: snapshot.geometry } : {}),
       });
-      captures.push({ name, sha256: createHash("sha256").update(bytes).digest("hex"), context, ...(bounds ? {region: bounds} : {}) });
       await writeFile(resolve(directory, "manifest.json"), JSON.stringify({
-        candidate: target.candidate, owner: target.owner, synthetic: true,
-        pixelAcceptance: false, captures,
+        candidate: target.candidate, owner: target.owner,
+        synthetic: true, pixelAcceptance: false, captures,
       }, null, 2) + "\n");
     },
   };

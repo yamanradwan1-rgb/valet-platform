@@ -13,6 +13,7 @@ import { verifyIssue463MountedTransportBoundaries } from "./issue463-browser-mou
 import { verifyIssue463GuestRetries } from "./issue463-browser-submission-reads";
 import { verifyIssue463LedgerSql } from "./issue463-browser-ledger-proof";
 import { createIssue463BrowserEvidence } from "./issue463-browser-evidence";
+import { captureIssue463FrozenVisualLane } from "./issue463-browser-visual-capture";
 
 // These browser-only globals exist in Playwright page.evaluate callbacks.
 // Keep declarations module-local so the Node API does not acquire DOM Fetch overloads.
@@ -201,6 +202,9 @@ describe.runIf(enabled)("Issue463 owned production browser proof", () => {
                   }
                 }
                 expect(found).toBe(true);
+                // The real feedback section must fit before any document-crop
+                // evidence; 900px previously clipped 770px RTL sections.
+                await page.setViewportSize({width:1440,height:1200});
                 for (const locale of ["ar","en"]) {
                   for (const theme of ["dark","light"]) {
                     await page.evaluate(({locale,theme}: {locale:string;theme:string}) => {
@@ -225,7 +229,7 @@ describe.runIf(enabled)("Issue463 owned production browser proof", () => {
                     await expect.poll(() => disclosures.first().getAttribute("aria-expanded")).toBe("false");
                   }
                 }
-                await page.setViewportSize({width:803,height:600});
+                await page.setViewportSize({width:803,height:1200});
                 await evidence.capture(page,"dashboard-en-light-viewport-803");
                 const narrowDisclosures = feedback.locator('button[aria-expanded][aria-controls]');
                 await expect.poll(() => narrowDisclosures.count()).toBe(2);
@@ -243,6 +247,9 @@ describe.runIf(enabled)("Issue463 owned production browser proof", () => {
               } finally { await context.close(); }
               await verifyIssue463RatingReads(target, proxy.origin, apps.dashboardOrigin, fixture, deniedFixture, comment);
               console.info("P7_MILESTONE READ_SCOPE_PARITY");
+              // Separate visual tenant and captures follow the completed real
+              // HTTP/E2E assertions; they cannot change the functional cohort.
+              await captureIssue463FrozenVisualLane(target, browser, apps, evidence);
             } finally { await browser.close(); }
           } finally { await apps.close(); }
         } finally { await proxy.close(); }
