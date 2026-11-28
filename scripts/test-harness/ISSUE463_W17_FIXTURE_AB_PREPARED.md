@@ -1,0 +1,191 @@
+# Issue #463 / #467 — W17 isolated fixture setup A/B (prepared; NOT EXECUTED)
+
+**Scope:** quantify the *migration-only* feature difference in repeated
+ShiftTestContext fixture setup, separately from CI runner contention,
+authorization checks, and MA-11 P5 reader latency. No Gate B acceptance claim
+follows from this static setup alone.
+
+## Sources proven before any database access
+
+| Arm | Exact committed source | Official migrations |
+| --- | --- | ---: |
+| A / baseline | `cc507a5b25779e12934a3ead846ceb2c8ddff16b` | 155 |
+| B / current | `410650bedcd68d7f86d6290a5cd0e2c8fd73076a` | 157 |
+
+The **only** modifications within `packages/database/prisma/migrations/`
+between A and B are *new*, forward-only P2 and P5 SQL directories
+`20261127000100_issue463_guest_rating_comments_p2` and
+`20261127000200_issue463_management_feedback_reader_p5`.
+Original 155 migration files are identical at both SHAs. The exact
+`ShiftTestContext`, `run-migrate-deploy.mjs`,
+`provision-runtime-role.mjs`, `prisma.config.ts`,
+`packages/database/package.json`, and `pnpm-workspace.yaml` do not differ.
+`node scripts/test-harness/issue463-w17-fixture-ab.mjs --preflight`
+independently fails closed if any of these facts change.
+
+An imported helper, `option-c-staff-session-lock-verification.mjs`, **does**
+differ between those SHAs. Consequently, running entire historical snapshots
+would confound migration cost with changed provisioning implementation.
+The A/B runner holds **all executable code** at current `410650be` and
+selects only the verified baseline/current official migrations in separate
+temporary source snapshots. It compares exactly 155 vs 157 migrations under
+the same current official setup and provisioning code.
+
+## Authorized future procedure (not run by W17)
+
+1. Start **one** fresh W9-style owner-attested, loopback-only,
+   memory/CPU-bounded, tmpfs PostgreSQL 17 container on the pinned image.
+   Attest its unique container owner, image, health, port, version and
+   PostgreSQL system identifier. The container gets a fresh random prefix.
+2. Once per container, execute the **unchanged**
+   `bootstrapExactCiRoles` function in
+   `issue463-w9-proof-bootstrap.mjs`: same fixed CI roles, login constraints,
+   privileged-role separation, `valet` CREATEDB/CREATEROLE migrator and
+   reviewed shared P2/P5 owner grants. The bootstrap superuser loses LOGIN.
+   No old/new arm gets a different role graph. No extra runtime grants.
+3. Materialize two transient source snapshots of current `410650be`
+   through `git archive` and `tar`; use installed pinned dependency links.
+   For arm A, replace **only the transient migration directory** with an
+   independently archived, byte-for-byte historical 155-migration directory
+   from `cc507a5b`; arm B retains 157 from `410650be`. All actual Git
+   sources, historical migrations and official Prisma commands remain intact.
+   The official Prisma CLI reads the archived SQL and identical current config.
+4. Perform **A, B, A, B, A, B, A, B** sequentially on this one owned
+   PostgreSQL instance, making a fresh uniquely named database and runtime
+   role every time. Match the official `ShiftTestContext` sequence:
+   `CREATE DATABASE` → `pnpm --filter @valet/database migrate:deploy`
+   → `pnpm --filter @valet/database runtime:provision`
+   → close/drop owned database and role. The management Writer identity is
+   separate and comes from the same cluster bootstrap in both arms.
+5. Measure each of the four phases with a monotonic clock. After migration,
+   verify all 155/157 actual `_prisma_migrations` rows against the SHA-256
+   hashes of the corresponding archived **official** `migration.sql` bytes.
+   Failed validation aborts; every created database and its role are removed,
+   then the container removal must be independently attested.
+6. Print only sanitized per-run phase timings, per-arm medians and paired deltas,
+   source SHAs, PostgreSQL image/system identity, migration counts and verified
+   teardown receipt. Subprocess SQL, stderr and credentials are never printed.
+
+Execution is **blocked** unless Prime explicitly supplies
+`ISSUE463_W17_AB_DISPOSABLE=PRIME_AUTHORIZED_OWNED_PG17` plus
+`ISSUE463_W17_AB_EXPECTED_RUNNER=<exact clean runner HEAD>` after P7.
+An inherited DB URL, CI environment, Docker override, unexpected repository
+state or source mismatch fails before touching a database.
+
+The experiment attributes the incremental A/B setup change under an identical
+cluster and setup implementation. It does **not** claim to reproduce a
+particular loaded GitHub-hosted runner, actual CI suite scheduling, or warm
+versus cold P5 *read* latency. Later authorized execution still must validate
+local PNPM/Prisma snapshot resolution; this is a prepared, source-checked
+procedure, **not a dry-run of its database operations**.
+
+## Existing official Race evidence (independently retrieved, Nov 28)
+
+Authenticated GitHub job-log connector returned decoded archived output for:
+
+- Main baseline: CI run
+  [45729785587](https://github.com/yamanradwan1-rgb/valet-platform/actions/runs/45729785587),
+  Race job `139608632273`, 833,563 characters.
+- Issue463 candidate: CI run
+  [46057298724](https://github.com/yamanradwan1-rgb/valet-platform/actions/runs/46057298724),
+  Race job `140702928370`, 761,178 characters; cancelled.
+
+Parsed **complete per-trace** `[pg-fixture-timing]` groups:
+
+| Stage | Baseline 123 traces median | Candidate 103 traces median |
+| --- | ---: | ---: |
+| Create | 38.9 ms | 62.3 ms |
+| Migrate | 2,852.1 ms | 4,605.1 ms |
+| Provision | 1,540.8 ms | 2,001.7 ms |
+| Teardown | 67.45 ms | 232.15 ms |
+| Create + migrate + provision, median of **paired traces** | 4,543.9 ms | 6,914.5 ms |
+
+Stage sums across overlapping file workers: baseline migrate **353,381 ms**
+and provision **211,329 ms**; candidate migrate **496,398 ms** and
+provision **236,136 ms**. The sums are neither CI wall time nor
+recoverable savings. Main Race completed its test step in **22m33s**, while
+candidate Race ran **29m36s** before cancellation; Standard independently
+grew from **23m25s** to **28m48s**.
+
+**Causality:** neither "Issue463 introduced zero Race overhead" nor
+"the extra migrations caused the Race cancellation" is established.
+The candidate has fewer completed fixture traces, and *all four* stage medians
+are higher, including create/teardown stages unrelated to P2/P5 SQL content.
+Runner contention, DB load, parallel fixture setup, CI environment and
+feature costs remain confounded. Source-only A/B above can isolate the direct
+addition of two official migrations; multiple runs and cross-run variance
+still matter.
+
+### Official full log retrieval (without printing credentials)
+
+The connected Windows host currently has no `gh` command in PATH or the
+standard GitHub CLI installation directory. With an already authenticated
+GitHub CLI, the precise read-only commands are:
+
+```text
+gh run view 45729785587 --repo yamanradwan1-rgb/valet-platform --job 139608632273 --log
+gh run view 46057298724 --repo yamanradwan1-rgb/valet-platform --job 140702928370 --log
+```
+
+GitHub REST's exact job-log endpoint is
+`GET /repos/yamanradwan1-rgb/valet-platform/actions/jobs/{job_id}/logs`;
+it redirects to the archived UTF-8 log. The connected GitHub action
+`fetch_workflow_job_logs` follows the redirect without CLI installation.
+Redirect output to an access-controlled transient file or parse it in
+memory. **Never paste complete raw CI logs, GH auth status or tokens.**
+Only emit allowlisted fixture timing numbers and verified file-level counts.
+
+## #467 — coverage-preserving sharding is a separate controlled experiment
+
+At the reviewed candidate, the classifier assigns **298 Race** and
+**209 Standard** API test files. Race uses two Vitest file workers with a
+PostgreSQL budget of 76 admitted connections out of 77 available, leaving
+headroom **1**; adding more Race workers on that same server is unsupported.
+
+For a future CI-only proposal, start with **four independent Race shards and
+two Standard shards**, each with its own **attested ephemeral PG17** service,
+run owner/lease, role bootstrap and resource envelope. Keep the original
+project ownership and preflight protections, including Issue414 P23,
+Issue215/309 and private-target contracts. Use deterministic, duration-aware
+test-file assignment or an explicit verified Vitest shard partition. Before
+and after each proposed CI change, assert that the disjoint union of actual
+collected test IDs matches the unsharded approved inventory (no omissions,
+overlap, broadened grants, skipped tests, disabled tests or weakened
+assertions). Required status aggregation must fail closed on any missing,
+failed, cancelled or incomplete shard. Measure actual critical-path wall
+time, runner minutes, costs and failures across multiple runs.
+
+The #467 8–12 minute pipeline objective is **provisional**, not a benchmark
+or permission to relax the existing 30-minute test timeout.
+
+## Separate MA-11 nested SQL plan proposal (after authorization only)
+
+Earlier MA-11 real 9-argument function `EXPLAIN` displayed only the outer
+PL/pgSQL `Result` node; mirrored SQL was **diagnostic**, not definitive
+about the production nested SQL. A dedicated synthetic-data experiment can
+use `auto_explain` in an **owned** PostgreSQL 17 container:
+
+- Verify the pinned image includes `auto_explain`. Arrange
+  `shared_preload_libraries=auto_explain` only on the disposable server.
+  Default nested logging to **disabled** during migrations, role creation
+  and fixture provisioning (which may contain generated role passwords).
+- After setup, activate nested `auto_explain.log_analyze=on`,
+  `log_buffers=on`, `log_nested_statements=on`,
+  `log_format=json`, and `log_parameter_max_length=0` only for the
+  bounded synthetic 9-arg P5 call. Any configuration requiring SUSET
+  authority must be applied by the *owned container administrator* through
+  an audited server configuration reload, not by granting superuser or
+  broad privileges to the runtime role.
+- Disable logging again before running any credential-bearing operations.
+  Read **only this container's** bounded, authorized log span into a
+  protected in-memory parser; export structural nodes, loops, rows, buffers,
+  temp I/O and durations. Discard SQL text, parameters, comments and raw
+  log bytes. Fail closed on unavailable extension or nonzero parameter
+  logging. Verify container cleanup.
+- Compare the *actual nested statements* with the equivalent diagnostic
+  mirror, warm/cold synthetic loads, precise 31-day cohort and previously
+  approved authorization/race checks. Keep the MA-11 Master Plan v1.3
+  browser-rendering and lock-timing requirements separate and open.
+
+No `auto_explain`, new runtime grants, container, database or logging
+configuration was started or modified during preparation.
