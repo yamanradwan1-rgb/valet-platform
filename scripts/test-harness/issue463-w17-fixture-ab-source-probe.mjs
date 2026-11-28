@@ -60,17 +60,18 @@ async function main() {
         ));
         env.NODE_ENV = "test";
         env.DOTENV_CONFIG_PATH = join(snapshot.snapshot, ".w17-no-env");
-        const args = ["--filter", "@valet/database", "exec",
-          "node", "--check", "scripts/run-migrate-deploy.mjs"];
-        await run(process.platform === "win32"
-          ? ["cmd.exe", "/d", "/c", "pnpm.cmd", ...args] : ["pnpm", ...args],
-        { cwd: snapshot.snapshot, env });
-        const provisionArgs = args.slice(0,-1).concat(
-          "scripts/provision-runtime-role.mjs");
-        await run(process.platform === "win32"
-          ? ["cmd.exe", "/d", "/c", "pnpm.cmd", ...provisionArgs]
-          : ["pnpm", ...provisionArgs],
-        { cwd: snapshot.snapshot, env });
+        // Parse-only: NEVER execute the S04 key installer or migrations here.
+        for (const script of [
+          "scripts/run-migrate-deploy.mjs",
+          "scripts/provision-s04-proof-key.mjs",
+          "scripts/provision-runtime-role.mjs",
+        ]) {
+          const args = ["--filter", "@valet/database", "exec",
+            "node", "--check", script];
+          await run(process.platform === "win32"
+            ? ["cmd.exe", "/d", "/c", "pnpm.cmd", ...args]
+            : ["pnpm", ...args], { cwd: snapshot.snapshot, env });
+        }
       }, arm);
       verified.push({ arm, migrationCount: snapshot.inventory.size,
         pnpmSourceCheck: "PASS" });

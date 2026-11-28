@@ -20,6 +20,7 @@ import {
 } from "./issue463-w9-proof-docker.mjs";
 import { execute } from "./issue463-w9-proof-process.mjs";
 import { materializeSnapshot } from "./issue463-w17-fixture-ab-snapshots.mjs";
+import { provisionAbFixture } from "./issue463-w17-fixture-ab-provision.mjs";
 import {
   dbUrl, removeFixture, verifyMigrationHistory,
 } from "./issue463-w17-fixture-ab-database.mjs";
@@ -119,8 +120,7 @@ function cleanEnvironment(snapshot, url, runtimeUrl, managementUrl) {
   };
 }
 
-async function executePnpm(snapshot, task, env) {
-  const args = ["--filter", "@valet/database", task];
+async function executePnpm(snapshot, args, env) {
   await run(process.platform === "win32"
     ? ["cmd.exe", "/d", "/c", "pnpm.cmd", ...args]
     : ["pnpm", ...args], { cwd: snapshot, env });
@@ -165,13 +165,19 @@ async function oneFixture(identity, source, item) {
     measured.ms.create = elapsed(start);
     const migrateStart = time();
     await stage("fixture_migrate", () =>
-      executePnpm(source.snapshot, "migrate:deploy", env), arm, index);
+      executePnpm(source.snapshot,
+        ["--filter", "@valet/database", "migrate:deploy"], env), arm, index);
     measured.ms.migrate = elapsed(migrateStart);
     measured.migrations = await stage("fixture_history", () =>
       verifyMigrationHistory(migratorUrl, source.inventory, name), arm, index);
     const provisionStart = time();
-    await stage("fixture_provision", () =>
-      executePnpm(source.snapshot, "runtime:provision", env), arm, index);
+    // The CI child hook supplies this S04 proof key during the measured
+    // ShiftTestContext provision phase. This isolated runner intentionally
+    // has no CI hook; run the official provisioner explicitly for BOTH arms.
+    await provisionAbFixture({
+      snapshot: source.snapshot, env, arm, index,
+      stage, runPnpm: executePnpm,
+    });
     measured.ms.provision = elapsed(provisionStart);
   } catch (error) {
     problem = error;

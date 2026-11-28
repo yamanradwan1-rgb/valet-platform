@@ -1,4 +1,4 @@
-# Issue #463 / #467 — W17 isolated fixture setup A/B (prepared; NOT EXECUTED)
+# Issue #463 / #467 — W17 isolated fixture setup A/B (prepared; no completed A/B receipt)
 
 **Scope:** quantify the *migration-only* feature difference in repeated
 ShiftTestContext fixture setup, separately from CI runner contention,
@@ -31,7 +31,7 @@ selects only the verified baseline/current official migrations in separate
 temporary source snapshots. It compares exactly 155 vs 157 migrations under
 the same current official setup and provisioning code.
 
-## Authorized future procedure (not run by W17)
+## Controlled procedure (two incomplete executions; next run needs fresh approval)
 
 1. Start **one** fresh W9-style owner-attested, loopback-only,
    memory/CPU-bounded, tmpfs PostgreSQL 17 container on the pinned image.
@@ -54,9 +54,16 @@ the same current official setup and provisioning code.
    PostgreSQL instance, making a fresh uniquely named database and runtime
    role every time. Match the official `ShiftTestContext` sequence:
    `CREATE DATABASE` → `pnpm --filter @valet/database migrate:deploy`
+   → `pnpm --filter @valet/database exec node scripts/provision-s04-proof-key.mjs`
    → `pnpm --filter @valet/database runtime:provision`
    → close/drop owned database and role. The management Writer identity is
    separate and comes from the same cluster bootstrap in both arms.
+   The additional explicit S04 key operation is the **existing official
+   prerequisite**, invoked implicitly by the CI child hook for
+   `ShiftTestContext` and explicitly by the official P7/E2E setup.
+   Both arms use the same per-fixture key environment and step ordering.
+   Both S04 key install and runtime grants are included in the same measured
+   `provision` phase.
 5. Measure each of the four phases with a monotonic clock. After migration,
    verify all 155/157 actual `_prisma_migrations` rows against the SHA-256
    hashes of the corresponding archived **official** `migration.sql` bytes.
@@ -244,3 +251,63 @@ committed runner** may execute. Capture `W17_AB_FINAL` if successful or
 `W17_AB_FAILURE` if unsuccessful, with structural stage/arm/index and
 cleanup outcome; no assertions about migration overhead until an actual
 complete A/B receipt is obtained.
+
+## 2026-11-28 — second controlled attempt and S04 proof-key prerequisite
+
+Prime's second exclusive window authorized the exact diagnostic runner at
+`55d7e5ce954cb210b316740dca8cab750b6fbc1c`. It executed once and
+reported:
+
+```json
+{"result":"FAIL","stage":"fixture_provision","arm":"baseline155","index":1,"code":"CHILD_EXIT","exitCode":1,"cleanup":{"container":"VERIFIED","scratch":"VERIFIED"},"completed":[]}
+```
+
+The runner passed initial baseline database creation, 155 official migration
+deploy and independent Prisma checksum verification; the **first**
+`runtime:provision` child exited 1. Prime received the receipt and Docker/PG
+window release. No A/B pair or candidate timing was recorded; no performance
+causality can be concluded. Original child stderr was intentionally suppressed.
+
+Exact source review identified a **deterministic missing prerequisite in the
+W17 runner**, consistent with (but not independently proving the sole cause
+of) that child failure:
+
+- `packages/database/scripts/provision-runtime-role.mjs` calls
+  `provisionS04RuntimePrivileges` which requires **exactly one**
+  `s04_quota_guard.proof_key` row, otherwise aborts its transaction.
+  The original S04 quota migration
+  `20261115016200_issue416_s04_signed_quota_guard` is already among the
+  baseline 155. The official S04 installer, runtime S04 verification,
+  runtime provisioner and CI child-hook source are unchanged between the
+  pinned baseline/candidate revisions; this is a missing W17 fixture step,
+  **not** an Issue #463 P2/P5 schema requirement.
+- `apps/api/test/shift-test-context.ts` directly calls migrate then
+  `runtime:provision`. The API CI child hook in
+  `scripts/test-harness/child-postgres-hook.mjs` calls
+  `prepareCiManagementWriter`, which installs the official S04 proof key
+  within the CI runtime child when the approved CI flags are present.
+- The isolated W17 env intentionally excludes `GITHUB_ACTIONS`,
+  `GITHUB_JOB` and the CI child hook. Therefore that implicit CI prehook
+  could not install the key. The W17 runner previously generated a suitable
+  random `ANTI_ABUSE_SQL_PROOF_SECRET_B64URL` but never invoked its
+  provisioner. Creating the proof key must **not** be replaced with grants,
+  table writes or disabled fail-closed checks.
+- `.github/workflows/ci.yml` E2E setup and
+  `apps/api/tools/issue463-browser-proof-bootstrap.mjs` P7 call
+  `provision-s04-proof-key.mjs` explicitly after migrations and before
+  ordinary runtime provisioning. The same official command is now inserted
+  in **both** A/B arms, using exactly the env generated for that fixture.
+  Missing/invalid prerequisite inputs or child failure are isolated as
+  `fixture_s04_proof_key` with bounded structural diagnostics.
+
+The key-insertion command is an extra pnpm subprocess relative to CI's
+*in-process* child hook. The entire official-equivalent prerequisite cost
+is included in `ms.provision`, and the command is identical on both arms.
+Consequently measured A/B paired differences can isolate **migration-set
+changes under this fixed implementation**, but absolute provision phase times
+must **not** be claimed identical to GitHub CI phase timings. The helper
+`issue463-w17-fixture-ab-provision.mjs` has lightweight no-DB tests that
+verify exact command order, same environment, both arms, fail-closed
+short-circuit and the new diagnostic stage. No Docker/PG execution was used
+for this correction; another exclusive window and independently reviewed
+clean commit are required.

@@ -15,6 +15,7 @@ export const W17_AB_STAGES = Object.freeze([
   "fixture_create",
   "fixture_migrate",
   "fixture_history",
+  "fixture_s04_proof_key",
   "fixture_provision",
   "fixture_teardown",
   "container_cleanup",
