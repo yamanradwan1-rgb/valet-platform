@@ -27,4 +27,3 @@ for (const newline of ["\n", "\r\n"]) {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 }
-

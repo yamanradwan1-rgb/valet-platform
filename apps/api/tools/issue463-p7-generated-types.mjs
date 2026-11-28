@@ -26,4 +26,3 @@ export function snapshotGeneratedDashboardTypes(root) {
     console.log("PASS restored exact Next-generated dashboard type reference");
   };
 }
-
