@@ -3,14 +3,15 @@
 // This is a separate controlled upgrade lane, not the fresh P7 browser lane.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
-import { resolve, join } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import {
   assertLocalDocker, assertOwnedContainer,
 } from "../../../apps/api/tools/issue463-browser-proof-docker.mjs";
+import {
+  assertStagedUpgrade, committedUpgradeManifest,
+} from "../../../apps/api/tools/issue463-w20-populated-source.mjs";
 
 const mode = process.argv[2];
 if (!["--before", "--after"].includes(mode) || process.argv.length !== 3)
@@ -48,19 +49,11 @@ if (url.protocol !== "postgresql:" || url.hostname !== "127.0.0.1" ||
     url.search || url.hash)
   throw Error("Issue463 populated upgrade refuses external migrator URL.");
 
-const migrationRoot = join(root, "packages/database/prisma/migrations");
-const all = readdirSync(migrationRoot, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() &&
-    entry.name.match(/^\d{14}_/u))
-  .map((entry) => entry.name).sort();
-const excluded = new Set([
-  "20261127000100_issue463_guest_rating_comments_p2",
-  "20261127000200_issue463_management_feedback_reader_p5",
-]);
-const expected = mode === "--before" ? all.filter((x) => !excluded.has(x)) : all;
-assert.equal(all.length, 157, "exact integrated feature migration inventory");
+const manifest = committedUpgradeManifest(root);
+const expected = mode === "--before" ? manifest.history : manifest.migrations;
 assert.equal(expected.length, mode === "--before" ? 155 : 157,
   "exact historical or feature migration inventory");
+assertStagedUpgrade(env.ISSUE463_W20_STAGE_ROOT, manifest, mode === "--after");
 const id = (n) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
 const org = id(91001), loc = id(91002), user = id(91003);
 const member = id(91004), vehicle = id(91005), visit = id(91006);
@@ -89,8 +82,7 @@ try {
   eq(ledger.length, expected.length, "exact finished migration count");
   for (let index = 0; index < expected.length; index++) {
     const name = expected[index];
-    const digest = createHash("sha256")
-      .update(readFileSync(join(migrationRoot, name, "migration.sql"))).digest("hex");
+    const digest = manifest.digests.get(name);
     const receipt = ledger[index];
     if (receipt.migration_name !== name || receipt.checksum !== digest ||
         receipt.finished_at === null || receipt.rolled_back_at !== null)

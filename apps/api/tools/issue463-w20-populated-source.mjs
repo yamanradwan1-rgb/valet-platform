@@ -1,0 +1,130 @@
+// Committed raw Git bytes are the sole historical migration input for W20.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+
+const prefix = "packages/database/prisma/migrations/";
+const filename = /^[0-9]{14}_[a-z0-9_]+$/u;
+export const upgradeMigrations = Object.freeze([
+  "20261127000100_issue463_guest_rating_comments_p2",
+  "20261127000200_issue463_management_feedback_reader_p5",
+]);
+
+function git(root, args, options = {}) {
+  return execFileSync("git", args, {
+    cwd: root, windowsHide: true, timeout: 30000,
+    maxBuffer: 16 * 1024 * 1024, ...options,
+  });
+}
+
+export function committedBlob(root, path) {
+  if (!path.startsWith("packages/database/prisma/") ||
+      path.includes("..") || path.includes("\\"))
+    throw Error("Issue463 W20 unexpected committed source path.");
+  return git(root, ["show", "HEAD:" + path]);
+}
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+export function committedUpgradeManifest(root) {
+  const files = git(root, [
+    "ls-tree", "-r", "--name-only", "-z", "HEAD", "--",
+    "packages/database/prisma/migrations",
+  ]).toString("utf8").split("\0").filter(Boolean);
+  const migrations = files.filter((path) => path.endsWith("/migration.sql"))
+    .map((path) => path.slice(prefix.length, -"/migration.sql".length));
+  assert.equal(migrations.length, 157, "exact 157 migration source inventory");
+  assert.equal(new Set(migrations).size, 157, "unique migration identifiers");
+  for (const name of migrations) {
+    assert.match(name, filename, "canonical migration directory name");
+  }
+  const sorted = [...migrations].sort();
+  assert.deepEqual(migrations, sorted, "committed migration order");
+  assert.deepEqual(sorted.slice(-2), upgradeMigrations,
+    "only P2/P5 appended after historical baseline");
+  assert.equal(files.length, 158, "no extra migration-directory payload");
+  assert.ok(files.includes(prefix + "migration_lock.toml"),
+    "committed Prisma migration lock file exists");
+  const digests = new Map();
+  for (const name of sorted) {
+    const path = prefix + name + "/migration.sql";
+    digests.set(name, sha256(committedBlob(root, path)));
+  }
+  const schemaPath = "packages/database/prisma/schema.prisma";
+  const lockPath = prefix + "migration_lock.toml";
+  const schemaHash = sha256(committedBlob(root, schemaPath));
+  const lockHash = sha256(committedBlob(root, lockPath));
+  const manifestHash = sha256(Buffer.from(sorted.map(
+    (name) => name + ":" + digests.get(name),
+  ).join("\n") + "\n", "utf8"));
+  const historicalManifestHash = sha256(Buffer.from(sorted.slice(0, 155).map(
+    (name) => name + ":" + digests.get(name),
+  ).join("\n") + "\n", "utf8"));
+  return Object.freeze({
+    migrations: sorted, digests, schemaHash, lockHash, manifestHash,
+    historicalManifestHash,
+    history: sorted.slice(0, 155),
+  });
+}
+
+function writeExact(path, bytes) {
+  writeFileSync(path, bytes, { flag: "wx" });
+  assert.equal(sha256(readFileSync(path)), sha256(bytes),
+    "staged raw source bytes changed during copy");
+}
+
+export function assertStagedUpgrade(stage, manifest, upgraded) {
+  const migrationsDir = join(stage, "prisma", "migrations");
+  const directories = readdirSync(migrationsDir, { withFileTypes: true });
+  const actual = directories.filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name).sort();
+  const expected = upgraded ? manifest.migrations : manifest.history;
+  assert.deepEqual(actual, expected, "exact staged migration directories");
+  assert.deepEqual(directories.filter((entry) => entry.isFile())
+    .map((entry) => entry.name), ["migration_lock.toml"],
+  "staged migration lock is the only root file");
+  assert.equal(sha256(readFileSync(join(stage, "prisma", "schema.prisma"))),
+    manifest.schemaHash, "exact committed Prisma schema bytes");
+  assert.equal(sha256(readFileSync(join(migrationsDir, "migration_lock.toml"))),
+    manifest.lockHash, "exact committed Prisma migration lock bytes");
+  for (const name of expected) {
+    const directory = join(migrationsDir, name);
+    assert.deepEqual(readdirSync(directory), ["migration.sql"],
+      "only exact migration.sql in staged directory");
+    assert.equal(sha256(readFileSync(join(directory, "migration.sql"))),
+      manifest.digests.get(name), "staged migration checksum " + name);
+  }
+}
+
+export function stageCommittedUpgrade(root, stage, manifest, upgraded = false) {
+  const migrationsDir = join(stage, "prisma", "migrations");
+  if (!upgraded) {
+    assert.equal(existsSync(migrationsDir), false,
+      "historical staging root must be pristine");
+    mkdirSync(migrationsDir, { recursive: true });
+    writeExact(join(stage, "prisma", "schema.prisma"),
+      committedBlob(root, "packages/database/prisma/schema.prisma"));
+    writeExact(join(migrationsDir, "migration_lock.toml"),
+      committedBlob(root, prefix + "migration_lock.toml"));
+    for (const name of manifest.history) {
+      const directory = join(migrationsDir, name);
+      mkdirSync(directory);
+      writeExact(join(directory, "migration.sql"),
+        committedBlob(root, prefix + name + "/migration.sql"));
+    }
+  } else {
+    assertStagedUpgrade(stage, manifest, false);
+    for (const name of upgradeMigrations) {
+      const directory = join(migrationsDir, name);
+      mkdirSync(directory);
+      writeExact(join(directory, "migration.sql"),
+        committedBlob(root, prefix + name + "/migration.sql"));
+    }
+  }
+  assertStagedUpgrade(stage, manifest, upgraded);
+  return { count: upgraded ? 157 : 155, manifestHash: manifest.manifestHash };
+}
