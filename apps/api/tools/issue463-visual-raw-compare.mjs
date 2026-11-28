@@ -22,8 +22,7 @@ import {
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const [owner, candidate] = process.argv.slice(2);
 if (!/^[a-f0-9]{32}$/u.test(owner ?? "") ||
-    !/^[a-f0-9]{40}$/u.test(candidate ?? "") ||
-    process.argv.length !== 4) {
+    !/^[a-f0-9]{40}$/u.test(candidate ?? "") || process.argv.length !== 4) {
   throw Error("Issue463 visual compare needs the exact P7 owner and candidate SHA.");
 }
 
