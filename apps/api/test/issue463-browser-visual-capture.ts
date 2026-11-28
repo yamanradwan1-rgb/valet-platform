@@ -7,6 +7,7 @@ import {
   issue463FrozenVisualPeriod,
   seedIssue463VisualFixture,
 } from "./issue463-browser-visual-fixture";
+import { visualCapture, visualStage } from "./issue463-browser-visual-stage";
 
 type Target = Awaited<ReturnType<typeof acquireIssue463BrowserTarget>>;
 type Evidence = Awaited<ReturnType<typeof createIssue463BrowserEvidence>>;
@@ -167,58 +168,70 @@ async function captureFreshDashboardStates(
   target: Target, browser: VisualBrowser, dashboardOrigin: string, evidence: Evidence,
 ) {
   const fixture = await seedIssue463VisualFixture(target);
-  await fixture.prepareDashboardCohort();
-  const context = await browser.newContext({
+  await visualStage("COHORT_PREPARE", () => fixture.prepareDashboardCohort());
+  const context = await visualStage("DASHBOARD_CONTEXT", () => browser.newContext({
     // Expanded real feedback may extend beyond a 1200px high authenticated
     // shell at width 803. Never hide clipping in the screenshot comparator.
     viewport: { width: 803, height: 2200 }, deviceScaleFactor: 1,
     serviceWorkers: "block",
-  });
+  }));
   try {
-    await context.addInitScript(({ locale, theme }) => {
+    await visualStage("DASHBOARD_INIT", () => context.addInitScript(({ locale, theme }) => {
       if (localStorage.getItem("vaylet_dashboard_locale") === null) {
         localStorage.setItem("vaylet_dashboard_locale", locale);
       }
       if (localStorage.getItem("vaylet_dashboard_theme") === null) {
         localStorage.setItem("vaylet_dashboard_theme", theme);
       }
-    }, { locale: "en", theme: "light" });
-    const page = await context.newPage();
+    }, { locale: "en", theme: "light" }));
+    const page = await visualStage("DASHBOARD_PAGE", () => context.newPage());
     page.setDefaultTimeout(25_000);
     const url = `${dashboardOrigin}/analytics?from=${issue463FrozenVisualPeriod.from}&to=${issue463FrozenVisualPeriod.to}`;
-    await page.goto(url);
-    await page.getByLabel("Email").fill(fixture.email);
-    await page.getByLabel("Password").fill(fixture.password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await visualStage("LOGIN_ROUTE", () => page.goto(url));
+    await visualStage("LOGIN_SUBMIT", async () => {
+      await page.getByLabel("Email").fill(fixture.email);
+      await page.getByLabel("Password").fill(fixture.password);
+      await page.getByRole("button", { name: "Sign in" }).click();
+    });
     const organizations = page.locator('section[data-authority="LOCATION_MANAGER"] button');
-    await organizations.first().waitFor();
-    expect(await organizations.count()).toBe(1);
-    await organizations.first().click();
+    await visualStage("SCOPE_ORGANIZATION", async () => {
+      await organizations.first().waitFor();
+      expect(await organizations.count()).toBe(1);
+      await organizations.first().click();
+    });
     const locations = page.locator('section[aria-label="Locations"] button');
-    await locations.first().waitFor();
-    expect(await locations.count()).toBe(1);
-    await locations.first().click();
-    await page.getByTestId("customer-feedback-section").waitFor();
+    await visualStage("SCOPE_LOCATION", async () => {
+      await locations.first().waitFor();
+      expect(await locations.count()).toBe(1);
+      await locations.first().click();
+    });
+    await visualStage("FEEDBACK_INITIAL", () =>
+      page.getByTestId("customer-feedback-section").waitFor());
     for (const state of states) {
+      console.info(`P7_VISUAL_STATE ${state.locale}-${state.theme}`);
       // Persist preferences, then navigate a fresh page. No in-place event
       // switching or cached colors/fonts from the preceding locale/theme.
       await page.evaluate(({ locale, theme }) => {
         localStorage.setItem("vaylet_dashboard_locale", locale);
         localStorage.setItem("vaylet_dashboard_theme", theme);
       }, state);
-      await page.goto(url);
+      await visualStage("PERIOD_NAVIGATE", () => page.goto(url));
       const section = page.getByTestId("customer-feedback-section");
-      await section.waitFor();
-      await assertVisualState(page, state);
-      await expect.poll(() => section.getByTestId("feedback-avg").textContent()).toBe("5.00");
-      await expect.poll(() => section.getByTestId("feedback-sample-count").textContent()).toBe("4");
-      await expect.poll(() => section.getByTestId("feedback-eligible-count").textContent()).toBe("5");
+      await visualStage("PERIOD_READY", async () => {
+        await section.waitFor();
+        await assertVisualState(page, state);
+        await expect.poll(() => section.getByTestId("feedback-avg").textContent()).toBe("5.00");
+        await expect.poll(() => section.getByTestId("feedback-sample-count").textContent()).toBe("4");
+        await expect.poll(() => section.getByTestId("feedback-eligible-count").textContent()).toBe("5");
+      });
       const recent = section.locator('[data-testid="feedback-recent-list"] [role="listitem"]');
-      await expect.poll(() => recent.count()).toBe(4);
       const disclosure = section.locator("button[aria-expanded][aria-controls]");
-      await expect.poll(() => disclosure.count()).toBe(2);
-      await expect.poll(() => disclosure.first().getAttribute("aria-expanded")).toBe("false");
-      await expect.poll(() => disclosure.last().getAttribute("aria-expanded")).toBe("false");
+      await visualStage("STATE_ASSERTIONS", async () => {
+        await expect.poll(() => recent.count()).toBe(4);
+        await expect.poll(() => disclosure.count()).toBe(2);
+        await expect.poll(() => disclosure.first().getAttribute("aria-expanded")).toBe("false");
+        await expect.poll(() => disclosure.last().getAttribute("aria-expanded")).toBe("false");
+      });
       const prefix = `visual-dashboard-${state.locale}-${state.theme}`;
       await evidence.capture(page, prefix + "-page-collapsed");
       await evidence.capture(page, prefix + "-section-collapsed", section);
@@ -273,6 +286,10 @@ export async function captureIssue463FrozenVisualLane(
   target: Target, browser: VisualBrowser,
   apps: { customerOrigin: string; dashboardOrigin: string }, evidence: Evidence,
 ) {
-  await captureFreshGuestStates(target, browser, apps.customerOrigin, evidence);
-  await captureFreshDashboardStates(target, browser, apps.dashboardOrigin, evidence);
+  const namedEvidence: Evidence = {
+    capture: (page, name, region) => visualCapture(name,
+      () => evidence.capture(page, name, region)),
+  };
+  await captureFreshGuestStates(target, browser, apps.customerOrigin, namedEvidence);
+  await captureFreshDashboardStates(target, browser, apps.dashboardOrigin, namedEvidence);
 }
