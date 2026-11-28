@@ -119,7 +119,9 @@ async function authorityRace({ reader, writer, observer, scenario, order }) {
 const expiries = [
   {
     label: "CA MFA idle",
-    sql: "last_admin_activity_at=clock_timestamp()-interval '30 minutes'+interval '1300 milliseconds'",
+    // The assurance CHECK requires activity at or after authentication.
+    // Keep authentication within eight hours while only the idle deadline expires.
+    sql: "mfa_authenticated_at=statement_timestamp()-interval '1 hour',last_admin_activity_at=statement_timestamp()-interval '30 minutes'+interval '1300 milliseconds'",
     deadline: "last_admin_activity_at+interval '30 minutes'",
     actor: "ca",
   },
