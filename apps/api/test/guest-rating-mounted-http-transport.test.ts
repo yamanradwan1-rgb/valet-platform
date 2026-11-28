@@ -37,7 +37,7 @@ const scopedBody = {
   comment: sentinel,
 };
 
-const admission = vi.fn(async (_request: unknown, _credential: unknown, _requestClass: unknown) => ({
+const admission = vi.fn(async (...args: [unknown, unknown, unknown]) => (void args, {
   key: "synthetic-admission",
 }));
 const finalize = vi.fn(async () => undefined);
@@ -195,7 +195,6 @@ describe("Issue #463 mounted Guest Rating transport and Class C admission (no DB
       { origin: "https://attacker.example", [GUEST_BROWSER_CSRF_HEADER]: GUEST_BROWSER_CSRF_VALUE },
       { origin: approvedOrigin },
       { origin: approvedOrigin, [GUEST_BROWSER_CSRF_HEADER]: "wrong" },
-
     ]) {
       const response = await post(port, encode(scopedBody), { browser: true, headers });
       expect(response.status).toBe(400);

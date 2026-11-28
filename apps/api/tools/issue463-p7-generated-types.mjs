@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+import console from "node:console";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 

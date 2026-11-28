@@ -1,3 +1,6 @@
+import process from "node:process";
+import console from "node:console";
+import { setTimeout, clearTimeout } from "node:timers";
 // MA-11: one fresh, owner-attested PostgreSQL 17, official migrations and P5_TEST.
 // Never uses an existing database, production credentials or RELEASE stage.
 import assert from "node:assert/strict";
@@ -61,7 +64,7 @@ async function workload(env) {
       if(child.pid && child.exitCode===null){
         if(process.platform==="win32"){
           try{execFileSync("taskkill",["/PID",String(child.pid),"/T","/F"],
-            {stdio:"ignore",timeout:5000,windowsHide:true});}catch{}
+            {stdio:"ignore",timeout:5000,windowsHide:true});}catch { /* Child exit is checked before accepting a receipt. */ }
         }else child.kill("SIGTERM");
       }
     };

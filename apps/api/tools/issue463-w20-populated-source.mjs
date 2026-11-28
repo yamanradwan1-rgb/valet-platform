@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 // Committed raw Git bytes are the sole historical migration input for W20.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
