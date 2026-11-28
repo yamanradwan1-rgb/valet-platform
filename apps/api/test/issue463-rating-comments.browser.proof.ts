@@ -3,6 +3,9 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { NestFactory } from "@nestjs/core";
 import { describe, expect, it } from "vitest";
+import {
+  OPERATION_OBSERVER, type OperationObserver,
+} from "../src/common/observability/operation-observability";
 import { acquireIssue463BrowserTarget } from "./issue463-browser-target";
 import { seedIssue463Browser } from "./issue463-browser-seed";
 import { startIssue463BrowserProxy } from "./issue463-browser-proxy.mjs";
@@ -12,6 +15,8 @@ import { verifyIssue463HttpBoundaries } from "./issue463-browser-http-boundaries
 import { verifyIssue463FinalizeRollback } from "./issue463-browser-finalize-rollback";
 import { verifyIssue463HttpMixedCredentialRaces } from "./issue463-browser-mixed-http-races";
 import { verifyIssue463MountedTransportBoundaries } from "./issue463-browser-mounted-transport";
+import { verifyIssue463MountedObserverPrivacy } from "./issue463-browser-observer-proof";
+import { verifyIssue463NoPrivateBrowserPersistence } from "./issue463-browser-private-persistence";
 import { verifyIssue463GuestRetries } from "./issue463-browser-submission-reads";
 import { verifyIssue463LedgerSql } from "./issue463-browser-ledger-proof";
 import { createIssue463BrowserEvidence } from "./issue463-browser-evidence";
@@ -50,6 +55,7 @@ describe.runIf(enabled)("Issue463 owned production browser proof", () => {
       const app = await NestFactory.create(AppModule, {
         logger: false, abortOnError: false, rawBody: true, forceCloseConnections: true,
       });
+      const observer = app.get<OperationObserver>(OPERATION_OBSERVER);
       try {
         await app.listen(0,"127.0.0.1");
         const address = app.getHttpServer().address() as {port:number};
@@ -94,7 +100,10 @@ describe.runIf(enabled)("Issue463 owned production browser proof", () => {
           console.info("P7_MILESTONE NOTICE_DENIED");
           await verifyIssue463GuestRetries(target, proxy.origin);
           await verifyIssue463HttpBoundaries(target, proxy.origin);
-          await verifyIssue463MountedTransportBoundaries(target, apiOrigin);
+          await verifyIssue463MountedObserverPrivacy(
+            observer, "ISSUE463_PRIVATE_HTTP_SENTINEL",
+            () => verifyIssue463MountedTransportBoundaries(target, apiOrigin),
+          );
           await verifyIssue463HttpMixedCredentialRaces(target, apiOrigin, `http://127.0.0.1:${customerPort}`);
           await verifyIssue463FinalizeRollback(app, target, apiOrigin, `http://127.0.0.1:${customerPort}`);
           console.info("P7_MILESTONE RETRIES_VERIFIED");
@@ -153,6 +162,9 @@ describe.runIf(enabled)("Issue463 owned production browser proof", () => {
                   if (drop) proxy.armLostRatingResponse();
                   await page.getByRole("button",{name:"Submit rating",exact:true}).click();
                   await page.getByText(drop ? /We cannot confirm whether your rating was recorded/ : "Thanks for your feedback.",{exact:!drop}).waitFor();
+                  if (text !== null) {
+                    await verifyIssue463NoPrivateBrowserPersistence(page, text);
+                  }
                   if (drop) {
                     expect(proxy.observations().droppedSuccessfulResponses).toBe(before.droppedSuccessfulResponses+1);
                     await page.waitForTimeout(2500);
@@ -166,7 +178,9 @@ describe.runIf(enabled)("Issue463 owned production browser proof", () => {
                   expect(persisted.rows).toEqual([{rating:5,comment_text:text,state:text===null?null:"PRESENT"}]);
                 } finally { await context.close(); }
               }
-              await rate(first,comment);
+              await verifyIssue463MountedObserverPrivacy(
+                observer, comment, () => rate(first,comment),
+              );
               await rate(second,null);
               await rate(lost,"Issue463 synthetic lost-response proof.",true);
               console.info("P7_MILESTONE GUEST_COMMITTED");
@@ -206,6 +220,7 @@ describe.runIf(enabled)("Issue463 owned production browser proof", () => {
                   }
                 }
                 expect(found).toBe(true);
+                await verifyIssue463NoPrivateBrowserPersistence(page, comment);
                 // The real feedback section must fit before any document-crop
                 // evidence; 900px previously clipped 770px RTL sections.
                 await page.setViewportSize({width:1440,height:1200});
