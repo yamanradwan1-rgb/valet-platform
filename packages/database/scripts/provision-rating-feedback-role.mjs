@@ -1,5 +1,5 @@
-// Isolated P2_TEST/P5_TEST/PREPARE only. There is deliberately no RELEASE path.
-// This entrypoint must not be run against production/staging/shared databases.
+// TEST stages keep their existing disposable-only contract. RELEASE has its
+// separate production configuration, explicit owner opt-in and target attestation.
 import "dotenv/config";
 import pg from "pg";
 
@@ -14,6 +14,7 @@ import {
 import {
   runRatingFeedbackProvisionTransaction,
 } from "./rating-feedback-provision-transaction.mjs";
+import {provisionRatingFeedbackRelease} from "./rating-feedback-release-entrypoint.mjs";
 
 async function main(){
   const c=readRatingFeedbackProvisionConfiguration();
@@ -35,4 +36,6 @@ async function main(){
   }
 }
 
-await main();
+if(process.env.RATING_FEEDBACK_STAGE==="RELEASE")
+  await provisionRatingFeedbackRelease();
+else await main();
