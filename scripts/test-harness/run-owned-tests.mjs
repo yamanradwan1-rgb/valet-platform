@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -114,39 +114,5 @@ try {
   }
 } finally {
   await lease.release();
-}
-// Vitest can prove HTTP/PG assertions but cannot attest its own parent
-// cluster cleanup. Finalize evidence ONLY after successful owned lease release.
-if (
-  !failed &&
-  lease.owned === true &&
-  process.env.ISSUE414_W7_HTTP_TABS_PROFILE === "I_OWN_EXCLUSIVE_LOCAL_PG17" &&
-  normalized.some(
-    (file) =>
-      file === "issue414-http-foreground-load.integration.test.ts" ||
-      file === "test/issue414-http-foreground-load.integration.test.ts",
-  )
-) {
-  const evidencePath = resolve(
-    process.cwd(),
-    "../../tmp/issue414-w7-owned/http-foreground-tabs.json",
-  );
-  const evidence = JSON.parse(readFileSync(evidencePath, "utf8"));
-  if (
-    evidence.runId !== lease.runId ||
-    evidence.inSuiteComplete !== true ||
-    evidence.resultCount !== 3 ||
-    evidence.cleanupVerified !== false ||
-    evidence.complete !== false
-  ) {
-    throw new Error(
-      "W7 HTTP evidence was not eligible for post-cleanup attestation.",
-    );
-  }
-  evidence.cleanupVerified = true;
-  evidence.complete = true;
-  evidence.cleanupProof =
-    "focused runner finished owned PostgreSQL cleanup and lease release";
-  writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
 }
 if (failed) process.exitCode = 1;

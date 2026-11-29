@@ -11,7 +11,6 @@ import {
   issue215ApiPostgresFiles,
   issue215PostgresFiles,
 } from "./issue215-test-manifest.mjs";
-import { assertRegisteredApiSourceTests } from "./api-source-adjacent-ownership.mjs";
 
 const testFilePattern = /\.(?:test|spec)\.(?:[cm]?[jt]sx?)$/;
 const dbSignalPattern =
@@ -20,15 +19,9 @@ const raceSignalPattern =
   /(?:\brace|concurren|waitFor(?:Lock|Advisory)|pg_advisory|LOCK\s+TABLE|FOR\s+UPDATE|Promise\.all\s*\()/i;
 const subprocessSignalPattern =
   /(?:node:child_process|runtime:provision|provision-runtime-role|migrate:deploy|run-migrate-deploy|raw-gps-cleanup)/i;
-const compoundMarkers = new Set([
-  "dashboard-api-test-context.ts",
-  "payment-api-test-context.ts",
-  "phase3-operations-gate-test-context.ts",
-  "phase6-core-e2e-test-context.ts",
-]);
 // This HTTP cross-replica fixture holds the admin and primary runtime pools
 // from ConfirmParkedTestContext plus a second live runtime pool.
-const compoundApiTests = new Set(["guest-t4-mutation-retry.integration.test.ts"]);
+const singleWorkerApiTests = new Set(["guest-t4-mutation-retry.integration.test.ts"]);
 // These suites deliberately require an owner-attested private PostgreSQL cluster.
 // Never collect them in the general CI/non-PostgreSQL test lane.
 const issue319PrivateSuite = /^dashboard-issue319-[^/]+\.integration\.test\.ts$/;
@@ -145,13 +138,10 @@ export function discoverTests(rootDir) {
 
 function classifyApi(relativeFile, graph, dbBacked) {
   if (!dbBacked) return "api-non-postgres";
-  if (compoundApiTests.has(relativeFile)) return "api-postgres-compound";
+  if (singleWorkerApiTests.has(relativeFile)) return "api-postgres-standard";
   const sourceText = graph.map((entry) => entry.source).join("\n");
   if (raceSignalPattern.test(`${relativeFile}\n${sourceText}`))
     return "api-postgres-race";
-  if (graph.some((entry) => compoundMarkers.has(entry.basename))) {
-    return "api-postgres-compound";
-  }
   return "api-postgres-standard";
 }
 
@@ -274,4 +264,32 @@ function walk(directory, result) {
 
 function normalize(path) {
   return path.replaceAll("\\", "/");
+}
+
+// Source-adjacent API tests are intentionally few. New tests must receive an
+// explicit lane review instead of being silently absent from official CI.
+export const approvedApiSourceTests = [
+  "modules/tracking/live-map-cursor.test.ts",
+  "modules/tracking/point-in-polygon.test.ts",
+  "modules/tracking/route-history-cursor.test.ts",
+];
+
+export function assertRegisteredApiSourceTests(
+  discovered,
+  sourceRoot,
+  approved = approvedApiSourceTests,
+) {
+  const found = discovered.map((file) => relative(sourceRoot, file).replaceAll("\\", "/"));
+  const approvedSet = new Set(approved);
+  for (const file of found) {
+    if (!approvedSet.has(file)) {
+      throw new Error(`Unowned API source-adjacent test src/${file}. Assign an explicit safe test lane.`);
+    }
+  }
+  for (const file of approved) {
+    if (!found.includes(file)) {
+      throw new Error(`Registered API source-adjacent test missing from discovery: src/${file}.`);
+    }
+  }
+  return found;
 }

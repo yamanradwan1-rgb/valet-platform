@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { dropFixtureDatabase } from "./drop-fixture-database.js";
 import { expectedMigrationDirectories } from "./migration-manifest.js";
 
 const baseDatabaseUrl =
@@ -187,10 +188,8 @@ afterAll(async () => {
   const bootstrap = new Client({ connectionString: baseDatabaseUrl });
   await bootstrap.connect();
   try {
-    await bootstrap.query(`DROP DATABASE "${freshDatabaseName}" WITH (FORCE)`);
-    await bootstrap.query(
-      `DROP DATABASE "${upgradeDatabaseName}" WITH (FORCE)`,
-    );
+    await dropFixtureDatabase(bootstrap, freshDatabaseName);
+    await dropFixtureDatabase(bootstrap, upgradeDatabaseName);
   } finally {
     await bootstrap.end();
   }

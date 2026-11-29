@@ -2,6 +2,11 @@ import { runHarnessCommand } from "./command-runner.mjs";
 import { acquireInvocationLease } from "./invocation-lease.mjs";
 import { ISSUE215_PROJECT } from "./issue215-test-manifest.mjs";
 
+const packageKind = process.argv[2] === "--package" ? process.argv[3] : undefined;
+if (process.argv[2] === "--package" &&
+    (process.argv.length !== 4 || !["api", "database"].includes(packageKind)))
+  throw new Error("Usage: run-root-tests.mjs --package <api|database>.");
+
 const postgresOnly = process.argv.includes("--postgres-only");
 const nonPostgresOnly = process.argv.includes("--non-postgres-only");
 if (postgresOnly && nonPostgresOnly)
@@ -10,9 +15,15 @@ if (postgresOnly && nonPostgresOnly)
 const results = [];
 const lease = nonPostgresOnly
   ? { release: async () => {} }
-  : await acquireInvocationLease("root-tests", { selectedProjects: [ISSUE215_PROJECT] });
+  : await acquireInvocationLease(packageKind ? `${packageKind}-package-tests` : "root-tests", {
+      selectedProjects: packageKind === "api" ? [] : [ISSUE215_PROJECT],
+    });
 try {
-  if (!postgresOnly) {
+  if (packageKind) {
+    for (const lane of ["non-postgres", "postgres"]) {
+      results.push(await runHarnessCommand(["run", `test:${lane}`], { label: `${packageKind}:${lane}` }));
+    }
+  } else if (!postgresOnly) {
     // Keep the heavyweight pure, API and database suites within one bounded
     // process budget. Their results still aggregate even if one lane fails.
     results.push(
@@ -36,7 +47,7 @@ try {
     );
   }
 
-  if (!nonPostgresOnly) {
+  if (!packageKind && !nonPostgresOnly) {
     results.push(
       await runHarnessCommand(["--filter", "@valet/api", "test:postgres"], {
         label: "api:postgres",

@@ -19,7 +19,7 @@
     "guest-push-worker:provision": "node scripts/provision-guest-push-worker-role.mjs",
     "seed": "node prisma/seed.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node ../../scripts/test-harness/run-package-tests.mjs database",
+    "test": "node ../../scripts/test-harness/run-root-tests.mjs --package database",
     "test:non-postgres": "vitest run --config vitest.config.mjs --project database-non-postgres",
     "test:postgres": "node ../../scripts/test-harness/run-postgres-projects.mjs vitest.config.mjs database-postgres-direct database-postgres-provision database-postgres-issue215"
   },
