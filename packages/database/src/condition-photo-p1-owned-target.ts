@@ -6,6 +6,7 @@ import {
   requireIssue215TestUrl,
   verifyIssue215Bootstrap,
 } from "./condition-photo-p1-test-target.js";
+import { dropFixtureDatabase } from "./drop-fixture-database.js";
 
 const ownedPrefix = "vlt_t_db_215_";
 const rolePrefix = "vlt_t_role_215_";
@@ -77,7 +78,7 @@ export class ConditionPhotoP1OwnedTarget {
             [name],
           );
           if (result.rows[0]?.owner !== this.ownerRole) throw new Error("Task database ownership changed; refusing DROP.");
-          await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);
+          await dropFixtureDatabase(admin, name);
           this.databases.delete(name);
         } catch (error) { failures.push(error); }
       }

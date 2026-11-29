@@ -35,7 +35,7 @@ vi.mock("pg", () => ({
       if (createdDatabase) { fake.databases.add(createdDatabase[1]!); return { rows: [], rowCount: 1 }; }
       const createdRole = /^CREATE ROLE "([a-z0-9_]+)"$/.exec(sql);
       if (createdRole) { fake.roles.add(createdRole[1]!); return { rows: [], rowCount: 1 }; }
-      const droppedDatabase = /^DROP DATABASE "([a-z0-9_]+)" WITH \(FORCE\)$/.exec(sql);
+      const droppedDatabase = /^DROP DATABASE IF EXISTS "(vlt_t_db_215_[0-9a-f]{32})"$/.exec(sql);
       if (droppedDatabase) {
         if (!fake.databases.delete(droppedDatabase[1]!)) throw new Error("Attempted DROP of unknown database");
         return { rows: [], rowCount: 1 };
@@ -96,7 +96,7 @@ describe("Issue 215 partial setup and fenced teardown", () => {
     await expect(target.createRole("fake-secret")).rejects.toThrow("injected");
     fake.failOn = "";
     await target.close();
-    expect(drops()).toEqual([`DROP DATABASE "${db.name}" WITH (FORCE)`]);
+    expect(drops()).toEqual([`DROP DATABASE IF EXISTS "${db.name}"`]);
     expect(fake.databases.size).toBe(0);
   });
 
@@ -109,7 +109,7 @@ describe("Issue 215 partial setup and fenced teardown", () => {
     fake.failOn = "";
     await target.close();
     expect(drops()).toHaveLength(2);
-    expect(drops()[0]).toBe(`DROP DATABASE "${db.name}" WITH (FORCE)`);
+    expect(drops()[0]).toBe(`DROP DATABASE IF EXISTS "${db.name}"`);
     expect(drops()[1]).toMatch(/^DROP ROLE "vlt_t_role_215_[0-9a-f]{32}"$/);
     expect(fake.databases.size).toBe(0);
     expect(fake.roles.size).toBe(0);

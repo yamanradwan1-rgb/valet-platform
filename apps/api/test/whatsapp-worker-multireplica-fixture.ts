@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "pg";
 
 export interface WaPgClaim {
@@ -69,10 +70,26 @@ export class WaPgMultiReplicaFixture {
   async close(): Promise<void> {
     for (const client of this.replicas) await client.end().catch(() => {});
     if (this.bootstrap) {
-      if (this.created) {
-        await this.bootstrap.query(`DROP DATABASE "${this.database}" WITH (FORCE)`);
+      try {
+        if (this.created) {
+          // Client shutdown can precede PostgreSQL releasing its backend.
+          // Never force-terminate sessions under a restricted fixture owner.
+          const deadline = Date.now() + 2_000;
+          for (;;) {
+            try {
+              await this.bootstrap.query(`DROP DATABASE "${this.database}"`);
+              this.created = false;
+              break;
+            } catch (error) {
+              if (typeof error !== "object" || error === null ||
+                  !("code" in error) || error.code !== "55006" || Date.now() >= deadline) throw error;
+              await delay(40);
+            }
+          }
+        }
+      } finally {
+        await this.bootstrap.end();
       }
-      await this.bootstrap.end();
     }
   }
 

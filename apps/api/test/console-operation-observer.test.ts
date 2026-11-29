@@ -118,6 +118,28 @@ describe("formatOperationMeasurement", () => {
 });
 
 describe("ConsoleOperationObserver", () => {
+  it("never logs Issue463 rating comment from attached measurement context", () => {
+    const sentinel = "ISSUE463_PRIVATE_OBSERVER_SENTINEL";
+    const observer = new ConsoleOperationObserver();
+    const { lines, restore } = captureLoggerLines(observer);
+    try {
+      const measurement = Object.assign(
+        errorMeasurement({
+          operation: "GUEST_RATING_SUBMIT",
+          errorCode: "REQUEST_INVALID",
+        }),
+        { comment: sentinel, rawBody: { comment: sentinel } },
+      );
+      observer.observe(measurement);
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toContain("operation=GUEST_RATING_SUBMIT");
+      expect(lines[1]).toContain("GUEST_OPERATION_METRIC");
+      expect(lines.join(" ")).not.toContain(sentinel);
+    } finally {
+      restore();
+    }
+  });
+
   it("uses the neutral global observability logger context", () => {
     const observer = new ConsoleOperationObserver();
     const logger = (observer as unknown as { logger: { context?: string } })
