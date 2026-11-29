@@ -1,17 +1,18 @@
 # Issue #470 — atomic Rating Feedback RELEASE transaction
 
-Status: partial release implementation, not active. The owner has explicitly
+Status: release transaction and operator entrypoint implemented, not active. The owner has explicitly
 authorized work toward release and merge. Approval is not evidence that a
 provider, privacy workflow or production database has been qualified.
 
-The internal transaction primitive preserves the existing disposable-only CLI.
+The internal transaction primitive preserves the existing disposable TEST stages.
 It requires an exact target and revision, verified TLS, non-superuser owner,
 PROTECTED boundary, dormant PREPARE grants, an independently qualified admission
 verifier, same-XID verification, and the exact existing P2/P5 grants in one
 transaction. No migrations, UI, numeric analytics, tenant scope, visit state or
 task/dispatch changes are introduced. No runtime grants are performed by default.
 
-The future production coordinator must supply the admission verifier; it must
+The production coordinator authenticates a short-lived, Ed25519-signed
+operational receipt from an independently trusted key; it must
 bind actual independently verified durable ledger, restore/admission, notice,
 privacy operator and deployment evidence to the target and revision. A boolean
 environment variable or a fixture callback is not a production verifier. The
@@ -20,10 +21,18 @@ manage credentials and resolve uncertain commits using an independently durable
 release receipt. Existing active/P2/P5-shaped grants are rejected rather than
 inferred to be an authorized RELEASE replay.
 
-The current repository has no qualified production provider/coordinator. This
-primitive is intentionally unmounted, and the production entrypoint remains
-unimplemented. Do not invoke it directly with an unconditional admission
-callback. Existing test and production safety gates remain in place.
+The production entrypoint is now `node scripts/provision-rating-feedback-role.mjs`
+from packages/database with NODE_ENV=production, RATING_FEEDBACK_STAGE=RELEASE
+and RATING_FEEDBACK_INSTALLED=P5. It requires a clean exact source SHA,
+the independently attested PostgreSQL system identifier, exact migration
+history, strict TLS, isolated Option C and privacy operator credentials,
+and absolute paths to the signed receipt and separately trusted public key.
+The receipt binds all target/revision fields and migration/provider/restore/
+notice/operator/backup/drain evidence digests. It authenticates an operational
+attestation; it is not a substitute for performing those checks. There is no
+qualified production provider or live receipt on this local checkout.
+Do not invoke the primitive with an unconditional admission callback.
+Existing TEST safety checks remain in place.
 
 ## Local qualification (2026-11-29)
 
