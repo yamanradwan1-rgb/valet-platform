@@ -8,6 +8,7 @@ import {verifyRatingFeedbackAcl} from "./rating-feedback-acl-verifier.mjs";
 import {
   lockOptionCBoundary,assertSameCutoverTransaction,
 } from "./option-c-protected-cutover-state.mjs";
+import {verifyMigrationConnectionTls} from "./database-connection-policy.mjs";
 
 async function formatted(client,statement,values){
   const placeholders=values.map((_,i)=>`$${i+2}::text`).join(",");
@@ -46,7 +47,7 @@ async function grantP2(client,context,passwords,executeFormatted){
   for(const [role,password] of [
     [A,passwords.approverPassword],[E,passwords.executorPassword]]){
     if(typeof password!=="string"||password.length<1)
-      throw Error("Rating feedback disposable operator credential missing.");
+      throw Error("Rating feedback operator credential missing.");
     await executeFormatted(client,"ALTER ROLE %I WITH LOGIN PASSWORD %L",[
       role,password,
     ]);
@@ -112,6 +113,74 @@ export async function runRatingFeedbackProvisionTransaction(
     return Object.freeze({
       phase:boundary.phase,stage:context.stage,replayed:before===context.stage,
     });
+  }catch(error){
+    try{await client.query("ROLLBACK");}catch{ /* Preserve primary error. */ }
+    throw error;
+  }
+}
+
+async function attestReleaseTarget(client,requested){
+  await verifyMigrationConnectionTls(client,"production");
+  const result=await client.query(
+    `SELECT current_database() AS database,current_user AS principal,
+       session_user AS login,pg_catalog.pg_is_in_recovery() AS recovery,
+       current_setting('server_version_num')::integer AS version,
+       system_identifier::text AS system_id,
+       r.rolsuper,r.rolinherit,r.rolcreaterole,r.rolreplication,r.rolbypassrls,
+       d.datdba=r.oid AS owns_database
+     FROM pg_catalog.pg_control_system()
+     JOIN pg_catalog.pg_roles r ON r.rolname=current_user
+     JOIN pg_catalog.pg_database d ON d.datname=current_database()`);
+  const row=result.rows[0];
+  if(result.rowCount!==1 || row.database!==requested.expectedDatabase ||
+    row.system_id!==requested.expectedSystemIdentifier ||
+    row.principal!==requested.migrationRole || row.login!==requested.migrationRole ||
+    row.recovery!==false || row.version<170000 || row.version>=180000 ||
+    row.owns_database!==true || row.rolcreaterole!==true ||
+    [row.rolsuper,row.rolinherit,row.rolreplication,row.rolbypassrls].some(x=>x!==false))
+    throw Error("Rating feedback RELEASE target attestation failed.");
+}
+
+// Internal primitive, deliberately not an operator entrypoint. The eventual
+// production coordinator must supply an independently qualified admission
+// verifier; the disposable CLI cannot call this path. No test-stage transition
+// or ambiguous active grant matrix is accepted as proof of production release.
+export async function runRatingFeedbackReleaseTransaction(
+  client,requested,verifyReleaseAdmission,dependencies=defaults){
+  requested=Object.freeze({...requested});
+  if(requested.stage!=="RELEASE" || requested.installed!=="P5" ||
+    requested.disposable!==false || requested.releaseApproved!==true ||
+    typeof verifyReleaseAdmission!=="function" ||
+    !/^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,62}$/u.test(requested.expectedDatabase??"") ||
+    !/^\d{15,20}$/u.test(requested.expectedSystemIdentifier??"") ||
+    !/^[0-9a-f]{40}$/u.test(requested.releaseRevision??""))
+    throw Error("Rating feedback RELEASE requires an attested target and qualified admission verifier.");
+  await client.query("BEGIN");
+  try{
+    await client.query("SET LOCAL lock_timeout='2s'");
+    await attestReleaseTarget(client,requested);
+    const boundary=await dependencies.lockBoundary(client,requested.migrationRole);
+    const context=resolveFeedbackStage({...requested,phase:boundary.phase});
+    await dependencies.assertSameTransaction(client,context.migrationRole,boundary);
+    const before=await dependencies.readStage(client,context.runtimeRole);
+    if(before!=="PREPARE")
+      throw Error("Rating feedback RELEASE requires dormant PREPARE; active or ambiguous grants require reconciliation.");
+    await dependencies.verifyAcl(client,{...context,stage:"PREPARE",boundary});
+    // The callback validates already obtained operational evidence for this exact
+    // target/revision. It must not issue SQL, acquire grants or use fixture proof.
+    const admitted=await verifyReleaseAdmission(Object.freeze({
+      database:requested.expectedDatabase,systemIdentifier:requested.expectedSystemIdentifier,
+      revision:requested.releaseRevision,migrationRole:context.migrationRole,
+      runtimeRole:context.runtimeRole,
+    }));
+    if(admitted!==true)throw Error("Rating feedback RELEASE admission was not verified.");
+    await dependencies.assertSameTransaction(client,context.migrationRole,boundary);
+    await grantP2(client,context,requested,dependencies.formatted);
+    await grantP5(client,context,dependencies.formatted);
+    await dependencies.verifyAcl(client,{...context,releaseApproved:true,boundary});
+    await dependencies.assertSameTransaction(client,context.migrationRole,boundary);
+    await client.query("COMMIT");
+    return Object.freeze({phase:"PROTECTED",stage:"RELEASE"});
   }catch(error){
     try{await client.query("ROLLBACK");}catch{ /* Preserve primary error. */ }
     throw error;
