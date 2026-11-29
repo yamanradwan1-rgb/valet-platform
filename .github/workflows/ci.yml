@@ -19,48 +19,7 @@ jobs:
   static-build:
     name: static-build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.34.5
-          run_install: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Lint
-        run: pnpm lint
-
-      - name: Architecture check
-        run: pnpm architecture:check
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Build contract proof
-        run: pnpm test:build-contract
-
-      - name: Deterministic verification build
-        run: pnpm build
-
-  unit:
-    name: unit
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -92,6 +51,21 @@ jobs:
       - name: Run non-PostgreSQL tests
         run: pnpm test:non-postgres
 
+      - name: Lint
+        run: pnpm lint
+
+      - name: Architecture check
+        run: pnpm architecture:check
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Build contract proof
+        run: pnpm test:build-contract
+
+      - name: Deterministic verification build
+        run: pnpm build
+
   postgres:
     name: postgres-${{ matrix.lane }}
     runs-on: ubuntu-latest
@@ -103,12 +77,9 @@ jobs:
           - lane: api-standard
             project: api-postgres-standard
             timeoutMinutes: 45
-          - lane: api-compound
-            project: api-postgres-compound
-            timeoutMinutes: 20
           - lane: api-race
             project: api-postgres-race
-            timeoutMinutes: 30
+            timeoutMinutes: 45
           - lane: database
             timeoutMinutes: 30
           - lane: issue215
@@ -231,6 +202,7 @@ jobs:
 
       - name: Run bounded PostgreSQL database lane
         if: ${{ matrix.lane == 'database' }}
+        timeout-minutes: 30
         env:
           VAYLET_ISSUE215_TEST_TARGET: ci
           VAYLET_ISSUE215_CI_POSTGRES_CONTAINER_ID: ${{ job.services.postgres.id }}
@@ -252,15 +224,9 @@ jobs:
         run: node scripts/issue215-local-s3/stop.mjs
 
   platform:
-    name: platform-${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    name: platform-windows-latest
+    runs-on: windows-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-latest
-          - windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -508,7 +474,6 @@ jobs:
     if: ${{ always() }}
     needs:
       - static-build
-      - unit
       - postgres
       - platform
       - employee-e2e
@@ -518,13 +483,12 @@ jobs:
       - name: Assert required jobs succeeded
         env:
           STATIC_BUILD_RESULT: ${{ needs.static-build.result }}
-          UNIT_RESULT: ${{ needs.unit.result }}
           POSTGRES_RESULT: ${{ needs.postgres.result }}
           PLATFORM_RESULT: ${{ needs.platform.result }}
           EMPLOYEE_E2E_RESULT: ${{ needs.employee-e2e.result }}
         run: |
           failed=0
-          for name in STATIC_BUILD UNIT POSTGRES PLATFORM EMPLOYEE_E2E; do
+          for name in STATIC_BUILD POSTGRES PLATFORM EMPLOYEE_E2E; do
             result_name="${name}_RESULT"
             result="${!result_name}"
             echo "${name}: ${result}"

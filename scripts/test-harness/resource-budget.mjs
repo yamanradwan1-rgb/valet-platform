@@ -2,8 +2,6 @@ export const DEFAULT_NON_TEST_ALLOWANCE = 20;
 export const POSTGRES_RESOURCE_PROFILES = Object.freeze({
   // CI-mounted apps need fixture admin, Runtime and three protected Writers.
   "api-standard": profile("api-standard", 4, 6, 2, 1, 10, 1),
-  // Mounted operations keep fixture admin/runtime plus application Runtime and three Writers.
-  "api-compound": profile("api-compound", 4, 6, 2, 1, 10, 1),
   // Role-isolated runtime, Staff Auth, MFA and Management pools coexist with
   // fixture admin and a competing pool. Reserve their actual summed maxima,
   // not six times the per-pool ceiling.
@@ -22,7 +20,6 @@ export const POSTGRES_RESOURCE_PROFILES = Object.freeze({
 
 const PROJECT_PROFILES = Object.freeze({
   "api-postgres-standard": "api-standard",
-  "api-postgres-compound": "api-compound",
   "api-postgres-race": "api-race",
   "api-postgres-issue215": "api-issue215",
   "api-postgres-issue309-browser": "api-photo-browser",

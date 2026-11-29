@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { classifyPackageTests } from "./test-classification.mjs";
 
 import { classifyHarnessFailure } from "./command-runner.mjs";
 import {
   assertPostgresBudget,
   postgresProfile,
+  postgresProfileForProject,
   supportedWorkerCount,
 } from "./resource-budget.mjs";
 
@@ -45,7 +51,6 @@ test("race profile admits exactly two safe local file workers", () => {
 
 test("long API projects use one file worker after repeated native fork crashes", () => {
   assert.equal(postgresProfile("api-standard").fileWorkers, 1);
-  assert.equal(postgresProfile("api-compound").fileWorkers, 1);
   assert.equal(postgresProfile("api-issue215").fileWorkers, 1);
   assert.equal(postgresProfile("database-direct").fileWorkers, 2);
   assert.equal(postgresProfile("database-provision").fileWorkers, 2);
@@ -56,7 +61,6 @@ test("profiles include pool, direct client, and subprocess envelopes", () => {
     Object.fromEntries(
       [
         "api-standard",
-        "api-compound",
         "api-race",
         "api-issue215",
         "database-direct",
@@ -65,7 +69,6 @@ test("profiles include pool, direct client, and subprocess envelopes", () => {
     ),
     {
       "api-standard": 36,
-      "api-compound": 36,
       "api-race": 38,
       "api-issue215": 50,
       "database-direct": 11,
@@ -95,4 +98,38 @@ test("failure diagnostics separate resource and execution classes", () => {
     classifyHarnessFailure("AssertionError: expected 1 to be 2"),
     "test-failure",
   );
+});
+
+const fixture = "guest-t4-mutation-retry.integration.test.ts";
+
+test("Guest T4's three simultaneous pools use the bounded single-worker standard project", () => {
+  const apiRoot = fileURLToPath(new URL("../../apps/api/test/", import.meta.url));
+  const actual = classifyPackageTests({ packageKind: "api", rootDir: apiRoot });
+  assert.ok(actual["api-postgres-standard"].includes(fixture));
+  assert.equal(actual["api-postgres-race"]?.includes(fixture) ?? false, false);
+  assert.equal(postgresProfileForProject("api-postgres-standard").poolCount, 6);
+  assert.equal(postgresProfileForProject("api-postgres-standard").fileWorkers, 1);
+});
+
+test("exact-name single-worker ownership requires real DB signal and does not widen to lookalikes", () => {
+  const root = mkdtempSync(join(tmpdir(), "vaylet-guest-t4-ownership-"));
+  try {
+    writeFileSync(join(root, fixture), "export const testFixture = true;\n");
+    assert.deepEqual(classifyPackageTests({ packageKind: "api", rootDir: root }), {
+      "api-non-postgres": [fixture],
+    });
+    writeFileSync(join(root, fixture), "createRuntimePostgresPool('test'); // concurrency\n");
+    writeFileSync(join(root, "guest-t4-mutation-retry-extra.integration.test.ts"),
+      "createRuntimePostgresPool('test'); // concurrency\n");
+    mkdirSync(join(root, "nested"));
+    writeFileSync(join(root, "nested", fixture), "createRuntimePostgresPool('test'); // concurrency\n");
+    const actual = classifyPackageTests({ packageKind: "api", rootDir: root });
+    assert.deepEqual(actual["api-postgres-standard"], [fixture]);
+    assert.deepEqual(actual["api-postgres-race"], [
+      "guest-t4-mutation-retry-extra.integration.test.ts",
+      `nested/${fixture}`,
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
