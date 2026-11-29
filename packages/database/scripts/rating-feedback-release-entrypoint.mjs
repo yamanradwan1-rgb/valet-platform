@@ -5,7 +5,6 @@ import {migrationClientConfig,verifyMigrationConnectionTls} from "./database-con
 import {verifyOptionCCutoverLogins} from "./option-c-cutover-login-verification.mjs";
 import {readRatingFeedbackReleaseConfiguration} from "./rating-feedback-release-config.mjs";
 import {readReleaseMigrationCatalog,assertReleaseMigrationHistory} from "./rating-feedback-release-history.mjs";
-import {readRatingFeedbackReleaseReceipt} from "./rating-feedback-release-receipt.mjs";
 import {runRatingFeedbackReleaseTransaction} from "./rating-feedback-provision-transaction.mjs";
 
 export async function provisionRatingFeedbackRelease(env=process.env){
@@ -16,17 +15,9 @@ export async function provisionRatingFeedbackRelease(env=process.env){
     stdio:["ignore","pipe","pipe"],
   }).trim();
   if(git(["rev-parse","HEAD"])!==config.releaseRevision ||
-    git(["status","--porcelain","--untracked-files=no"])!=="")
+    git(["status","--porcelain"])!=="")
     throw Error("Rating feedback RELEASE requires the clean qualified source revision.");
   const catalog=readReleaseMigrationCatalog();
-  const binding=Object.freeze({
-    database:config.expectedDatabase,systemIdentifier:config.expectedSystemIdentifier,
-    revision:config.releaseRevision,migrationRole:config.migrationRole,
-    runtimeRole:config.runtimeRole,migrationDigest:catalog.digest,
-  });
-  // Authenticate evidence before connecting; validate again inside the locked
-  // transaction so expiration or target changes cannot be ignored.
-  readRatingFeedbackReleaseReceipt(config,binding);
   const connection=migrationClientConfig(config.optionC.migration,"production");
   await verifyOptionCCutoverLogins(config.optionC,connection,"production");
   const client=new pg.Client({...connection,connectionTimeoutMillis:5000,query_timeout:30000});
@@ -35,8 +26,12 @@ export async function provisionRatingFeedbackRelease(env=process.env){
     await verifyMigrationConnectionTls(client,"production");
     await assertReleaseMigrationHistory(client,catalog);
     const result=await runRatingFeedbackReleaseTransaction(client,config,async actual=>{
-      const scoped={...actual,migrationDigest:catalog.digest};
-      readRatingFeedbackReleaseReceipt(config,scoped);
+      if(actual.database!==config.expectedDatabase ||
+        actual.systemIdentifier!==config.expectedSystemIdentifier ||
+        actual.revision!==config.releaseRevision ||
+        actual.migrationRole!==config.migrationRole ||
+        actual.runtimeRole!==config.runtimeRole)
+        throw Error("Rating feedback release target binding changed.");
       await assertReleaseMigrationHistory(client,catalog);
       return true;
     });

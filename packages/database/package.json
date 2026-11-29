@@ -21,7 +21,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node ../../scripts/test-harness/run-root-tests.mjs --package database",
     "test:non-postgres": "pnpm run test:rating-feedback-release && vitest run --config vitest.config.mjs --project database-non-postgres",
-    "test:rating-feedback-release": "node --test scripts/rating-feedback-release-receipt.unit.test.mjs scripts/rating-feedback-release-transaction.unit.test.mjs scripts/rating-feedback-provision-transaction.unit.test.mjs scripts/rating-feedback-provision-config.unit.test.mjs scripts/rating-feedback-provision-state.unit.test.mjs scripts/rating-feedback-stage-contract.unit.test.mjs scripts/rating-feedback-privilege-contract.unit.test.mjs",
+    "test:rating-feedback-release": "node --test scripts/rating-feedback-release-config.unit.test.mjs scripts/rating-feedback-release-transaction.unit.test.mjs scripts/rating-feedback-provision-transaction.unit.test.mjs scripts/rating-feedback-provision-config.unit.test.mjs scripts/rating-feedback-provision-state.unit.test.mjs scripts/rating-feedback-stage-contract.unit.test.mjs scripts/rating-feedback-privilege-contract.unit.test.mjs",
     "test:postgres": "node ../../scripts/test-harness/run-postgres-projects.mjs vitest.config.mjs database-postgres-direct database-postgres-provision database-postgres-issue215"
   },
   "dependencies": {

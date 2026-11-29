@@ -141,8 +141,8 @@ async function attestReleaseTarget(client,requested){
     throw Error("Rating feedback RELEASE target attestation failed.");
 }
 
-// Internal primitive. The production coordinator must supply an independently
-// authenticated admission verifier; the disposable CLI cannot call this path.
+// Internal primitive. The production coordinator supplies the explicit
+// target/history admission verifier; the disposable CLI cannot call this path.
 // No test-stage transition
 // or ambiguous active grant matrix is accepted as proof of production release.
 export async function runRatingFeedbackReleaseTransaction(
@@ -166,9 +166,8 @@ export async function runRatingFeedbackReleaseTransaction(
     if(before!=="PREPARE")
       throw Error("Rating feedback RELEASE requires dormant PREPARE; active or ambiguous grants require reconciliation.");
     await dependencies.verifyAcl(client,{...context,stage:"PREPARE",boundary});
-    // The callback validates already obtained operational evidence for this exact
-    // target/revision. It may check migration metadata on this connection but
-    // must never mutate SQL, acquire grants or use fixture proof in production.
+    // Check exact target/revision and migration metadata without mutating SQL
+    // or acquiring further grants.
     const admitted=await verifyReleaseAdmission(Object.freeze({
       database:requested.expectedDatabase,systemIdentifier:requested.expectedSystemIdentifier,
       revision:requested.releaseRevision,migrationRole:context.migrationRole,

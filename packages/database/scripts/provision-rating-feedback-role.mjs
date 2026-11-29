@@ -1,5 +1,5 @@
 // TEST stages keep their existing disposable-only contract. RELEASE has its
-// separate production configuration and authenticated operational receipt.
+// separate production configuration, explicit owner opt-in and target attestation.
 import "dotenv/config";
 import pg from "pg";
 
