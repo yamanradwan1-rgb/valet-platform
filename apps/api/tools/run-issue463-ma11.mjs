@@ -8,7 +8,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 import {
   assertLocalDocker,bootstrapOwnedDatabase,createOwnedPg17,removeOwnedContainer,
 } from "./issue463-browser-proof-docker.mjs";
